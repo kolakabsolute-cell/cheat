@@ -7,8 +7,8 @@ local SETTINGS = {
     JumpPower    = 150,      -- прыжок, 0 = выключить
     InfiniteJump = true,     -- бесконечный прыжок
 
-    AutoClick     = true,    -- nearby ClickDetector: монеты/кнопки/хатчи
-    AutoProximity = true,    -- nearby ProximityPrompt: промпты/ящики/открытие
+    AutoClick     = false,    -- nearby ClickDetector: монеты/кнопки/хатчи
+    AutoProximity = false,    -- nearby ProximityPrompt: промпты/ящики/открытие
 
     Radius            = 140, -- радиус поиска кнопок вокруг персонажа в studs
     FireTime          = 0.3, -- как часто дёргать кнопки рядом
