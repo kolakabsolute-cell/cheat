@@ -1,8 +1,8 @@
---[[ HYP v3.4 - hook-free, minimal scaffold ]]
+--[[ HYP v3.4 - hook-free, minimal scaffold, 3 fixes ]]
 if type(getgenv) ~= "function" then return error("executor nuzhen") end
 if getgenv().HYPERION and HYPERION.Unload then pcall(HYPERION.Unload) end
 
---=========== SAFE = true режет обвязку до минимума (нет пула/notify/fps) ==========
+-- SAFE = true режет обвязку до минимума (нет пула/notify/fps)
 local SAFE = false
 
 local PL  = game:GetService("Players")
@@ -42,21 +42,24 @@ function HY:conn(sig, fn)
     return c
 end
 
--- ОДИН bind-степ на всё (в v3.3 было 10 - это подозрительно)
+-- один master bind-step, внутри дешёвые ранние выходы
 local master = {}
 function HY:task(name, dt, fn)
     master[name] = { dt = dt, acc = 0, fn = fn, err = 0 }
 end
 
 local function masterTick(dt)
-    for _, t in pairs(master) do
+    for k, t in pairs(master) do
         t.acc = t.acc + dt
         if t.acc >= t.dt then
             t.acc = 0
             local ok, e = pcall(t.fn, dt)
             if not ok then
                 t.err = t.err + 1
-                if t.err >= 40 then master[name] = nil warn("[HY] "..tostring(e)) end
+                if t.err >= 40 then
+                    master[k] = nil
+                    warn("[HY] "..k..": "..tostring(e))
+                end
             elseif t.err > 0 then t.err = t.err - 1 end
         end
     end
@@ -86,7 +89,6 @@ D("mob_btn", true)
 D("fps_on", false)
 D("rend_core", true)
 
--- ESP выключен
 D("esp_on", false) D("esp_box", true) D("esp_hp", true) D("esp_hpbg", false)
 D("esp_name", false) D("esp_dist", false) D("esp_tracer", false)
 D("esp_offs", false) D("esp_team", true) D("esp_rain", false) D("esp_npcs", false)
@@ -602,6 +604,9 @@ function Trig.update()
     Trig.left=0
 end
 
+-- объявляем ДО MOVE, чтобы setFly видел pad
+local mob, pad
+
 --==================== MOVE ====================
 local Mv={} HY.Mods.Move=Mv
 Mv.fly=false Mv.clip=false Mv.vert=0 Mv.safe=nil Mv.own=nil
@@ -767,24 +772,21 @@ local function tapKey(k,hold)
 end
 local WALK={Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D}
 
---==================== MASTER LOOP =============
--- ONE bind step for everything. Inside: cheap early-returns.
-local Vis={fps=60,fr=0,ft=0,espAcc=0}
+--==================== LOOPS ===================
+local Vis={fr=0,ft=0,espAcc=0,fps=60}
 
+-- главный цикл: один bind-step
 HY:task("master",0,function(dt)
     local busy=false
 
-    -- aim (каждый кадр, если включён)
     if S.aim_on then
         Aim.update()
         if Aim.des then Cam.CFrame=Aim.des end
         busy=true
     end
 
-    -- trigger
     if S.trig_on then Trig.update() busy=true end
 
-    -- movement
     if S.mv_speed>1.001 or S.mv_air or S.mv_infj or (not S.mv_blend and Pr.ws) then
         local c,h,r=getChar()
         if c and h then
@@ -815,7 +817,6 @@ HY:task("master",0,function(dt)
         end
     end
 
-    -- fly
     if Mv.fly then
         local c,h=getChar()
         if c and h then
@@ -829,8 +830,7 @@ HY:task("master",0,function(dt)
         else Mv.setFly(false) end
     end
 
-    -- render (ESP / fov / watermark) - троттлится
-    if S.esp_on or S.aim_fovdraw or S.trig_on or (S.fps_on and not SAFE) then
+    if S.esp_on or (S.aim_fovdraw and (S.aim_on or S.trig_on)) or (S.fps_on and not SAFE) then
         Vis.espAcc=Vis.espAcc+dt
         if Vis.espAcc>=1/math.max(S.esp_hz,5) then
             Vis.espAcc=0
@@ -842,7 +842,7 @@ HY:task("master",0,function(dt)
                     Color=S.acc,Thickness=1,Filled=false,NumSides=64,Visible=true}) end
             end
             if S.fps_on and not SAFE then
-                Sus.tick(1/60)
+                Sus.tick(dt)
                 local o=Pool.get("Text")
                 if o then o:set({Text="HY "..Vis.fps.."fps sus "..Sus.score(),
                     Position=Vector2.new(12,14),Color=S.acc,Size=13,Visible=true}) end
@@ -851,7 +851,6 @@ HY:task("master",0,function(dt)
         end
     end
 
-    -- antiban
     if S.ab_on then
         if S.ab_chat and os.clock()-AB.lc>S.ab_chatgap then
             AB.say(AB.phr[math.random(#AB.phr)])
@@ -872,7 +871,6 @@ HY:task("master",0,function(dt)
         busy=true
     end
 
-    -- автоатака
     if S.cb_atk and os.clock()-Cb.last>S.cb_delay/1000 then
         local _,_,r=getChar()
         if r then
@@ -890,7 +888,7 @@ HY:task("master",0,function(dt)
     if busy then Pool.flush() end
 end)
 
--- редкий цикл: preserve / noclip / void (0.5s)
+-- редкий цикл
 HY:task("slow",0.5,function()
     if S.mv_jump>0 or S.cb_hit or Mv.clip~=S.mv_noclip then
         if Pr.ready then
@@ -919,7 +917,6 @@ HY:task("slow",0.5,function()
     end
 end)
 
--- fps счётчик (только если watermark включён)
 if not SAFE then
     HY:task("fps",1,function()
         Vis.fps=Vis.fr Vis.fr=0
@@ -927,7 +924,6 @@ if not SAFE then
     table.insert(HY.Conns, RS.RenderStepped:Connect(function() Vis.fr=Vis.fr+1 end))
 end
 
--- единственный bind step:
 table.insert(HY.Conns, RS:BindToRenderStep("HY_master",Enum.RenderPriority.Last.Value+2,masterTick))
 
 --==================== RESPAWN ==================
@@ -983,7 +979,8 @@ local TABS={
 }
 
 --==================== MENU (ленивое) ===========
-local gui,win,tabs,pages,selectTab
+local gui,win
+local tabs,pages,selectTab
 
 function HY.BuildMenu()
     if win then return end
@@ -1017,8 +1014,7 @@ function HY.BuildMenu()
         BackgroundTransparency=1},win)
     local cdp=Instance.new("UIPadding",content)
     cdp.PaddingTop=UDim.new(0,8) cdp.PaddingBottom=UDim.new(0,8)
-    cdp.PaddingLeft=UDim(0,8) or UDim.new(0,8) cdp.PaddingRight=UDim.new(0,8)
-    cdp.PaddingLeft=UDim.new(0,8)
+    cdp.PaddingLeft=UDim.new(0,8) cdp.PaddingRight=UDim.new(0,8)
 
     tabs={} pages={}
     selectTab=function(idx)
@@ -1083,7 +1079,6 @@ function HY.BuildMenu()
 end
 
 --==================== MOBILE BUTTON ============
-local mob,pad
 local function buildMobBtn()
     local vs=Cam.ViewportSize
     local sz=58
@@ -1170,12 +1165,23 @@ table.insert(wconns,UIS.InputBegan:Connect(function(i,gp)
     end
 end))
 
+--==================== BINDS ====================
+HY.Bind("mv_fly",function(v) Mv.setFly(v) end)
+HY.Bind("w_bright",function(v) Wd.apply(v) end)
+HY.Bind("w_fog",function(v)
+    if v then Lit.FogEnd=300 elseif Wd.sv then Lit.FogEnd=Wd.sv.f end
+end)
+HY.Bind("rend_core",function() HY.ReparentRender() end)
+HY.Bind("mob_btn",function(v)
+    if mob then mob.Visible=v end
+    if pad then pad.Visible = v and Mv.fly and MOB end
+end)
+
 --==================== INIT =====================
 Pr.capture()
 buildMobBtn()
 HY.Ready=true
 
--- ESP стартует позже: окно серверной проверки проходит чисто
 task.delay(S.esp_delay,function()
     ESP.started=true
 end)
