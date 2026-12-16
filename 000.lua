@@ -1,4 +1,4 @@
---[[ HYP v3.1 - hook-free, mobile, fixed ]]
+--[[ HYP v3.2 - hook-free, mobile, lazy menu ]]
 if type(getgenv) ~= "function" then return error("нужен executor") end
 if getgenv().HYPERION and HYPERION.Unload then pcall(HYPERION.Unload) end
 
@@ -8,13 +8,12 @@ local UIS = game:GetService("UserInputService")
 local TS  = game:GetService("TweenService")
 local VIM = game:GetService("VirtualInputManager")
 local Lit = game:GetService("Lighting")
-local CG  = game:GetService("CoreGui")
 local WS  = workspace
 local LP  = PL.LocalPlayer
 local Cam = WS.CurrentCamera
 local PG  = LP:WaitForChild("PlayerGui")
 
-local HY = { Ver = "3.1", Ready = false, Loops = {}, Conns = {}, Mods = {} }
+local HY = { Ver = "3.2", Ready = false, Loops = {}, Conns = {}, Mods = {} }
 getgenv().HYPERION = HY
 getgenv().HY = HY
 
@@ -84,35 +83,29 @@ D("acc", Color3.fromRGB(150,95,255))
 D("fps_on", true)
 D("mob_btn", true)
 
--- ESP
 D("esp_on", true)      D("esp_box", true)     D("esp_hp", true)
 D("esp_hpbg", false)   D("esp_name", false)   D("esp_dist", false)
 D("esp_tracer", false) D("esp_offs", false)   D("esp_team", true)
 D("esp_rain", false)   D("esp_npcs", false)
-D("esp_maxdist", 900)  D("esp_thick", 1)      D("esp_hz", 30)
+D("esp_maxdist", 900)  D("esp_thick", 1)      D("esp_hz", 25)
 
--- AIM
 D("aim_on", false)     D("aim_fov", 110)      D("aim_fovdraw", true)
 D("aim_smooth", 0.18)  D("aim_fall", true)    D("aim_hum", true)
 D("aim_amp", 1.3)      D("aim_react", 55)     D("aim_pred", false)
 D("aim_lead", 0.10)    D("aim_vis", true)     D("aim_head", true)
 D("aim_team", false)
 
--- TRIGGER
 D("trig_on", false)    D("trig_fov", 28)      D("trig_delay", 250)
 D("trig_burst", 2)
 
--- MOVE
 D("mv_speed", 1)       D("mv_blend", true)    D("mv_accel", 16)
 D("mv_air", false)     D("mv_jump", 0)        D("mv_infj", false)
 D("mv_fly", false)     D("mv_flyspd", 60)     D("mv_owner", false)
 D("mv_noclip", false)  D("mv_void", false)    D("void_y", -80)
 
--- COMBAT
 D("cb_hit", false)     D("cb_hitsize", 3.5)   D("cb_atk", false)
 D("cb_range", 18)      D("cb_delay", 130)
 
--- WORLD / ANTIBAN
 D("w_bright", false)   D("w_fog", false)
 D("ab_on", false)      D("ab_chat", true)     D("ab_idle", true)
 D("ab_chatgap", 120)   D("ab_movgap", 60)
@@ -231,7 +224,7 @@ function Pool.get(kind)
     if not p then p = {} Pool.free[kind] = p end
     local o = table.remove(p)
     if not o then
-        if Pool.made >= 160 then return nil end
+        if Pool.made >= 120 then return nil end
         o = renderNew(kind)
         Pool.made = Pool.made + 1
     end
@@ -630,8 +623,6 @@ function Aim.drawFov()
 end
 
 --==================== TRIGGER =================
--- Фикс: раньше кликал ~13 раз/сек всегда. Теперь только если цель в FOV
--- и видима, сериями по trig_burst, с паузой + разброс.
 local Trig = {}
 HY.Mods.Trig = Trig
 Trig.next = 0
@@ -827,7 +818,6 @@ AB.inj = false
 AB.chChecked = false
 AB.legacy = nil
 AB.ch = nil
-
 AB.phr = { "go next","gg","nice","ok","wait","lag?","hmm","close","wp","again","yo","brb" }
 
 function AB.findChat()
@@ -901,13 +891,20 @@ end
 local Vis = { fps = 60, fr = 0, ft = 0, acc = 0 }
 
 function HY.Start()
-    HY:loop("aim", 0, Enum.RenderPriority.Camera.Value + 1, function() Aim.update() end)
+    HY:loop("aim", 0, Enum.RenderPriority.Camera.Value + 1, function()
+        if S.aim_on then Aim.update() end
+    end)
     HY:loop("aimw", 0, Enum.RenderPriority.Camera.Value + 2, function()
         if S.aim_on and Aim.des then Cam.CFrame = Aim.des end
     end)
-    HY:loop("trig", 0.02, Enum.RenderPriority.Camera.Value, function() Trig.update() end)
+    HY:loop("trig", 0.02, Enum.RenderPriority.Camera.Value, function()
+        if S.trig_on then Trig.update() end
+    end)
 
     HY:loop("mv", 0, Enum.RenderPriority.Character.Value + 1, function(dt)
+        local need = (S.mv_speed > 1.001) or (not S.mv_blend and Pr.ws)
+            or S.mv_air or S.mv_infj
+        if not need then return end
         local c, h, r = getChar()
         if not (c and h) then return end
         local base = Pr.ws or 16
@@ -947,17 +944,19 @@ function HY.Start()
         if fBG then fBG.CFrame = Cam.CFrame end
     end)
 
+    -- keep: работает только когда что-то реально нужно менять
     HY:loop("keep", 0.5, Enum.RenderPriority.Last.Value, function()
+        local need = (S.mv_jump > 0) or S.cb_hit or (Mv.clip ~= S.mv_noclip)
+        if not need then return end
         if not Pr.ready then return end
         local _, h = getChar()
-        if h then
-            local wj = (S.mv_jump > 0) and S.mv_jump or Pr.jp
-            if wj and math.abs(h.JumpPower - wj) > 0.5 then h.JumpPower = wj end
+        if h and S.mv_jump > 0 then
+            if math.abs(h.JumpPower - S.mv_jump) > 0.5 then h.JumpPower = S.mv_jump end
         end
         local c = LP.Character
         local hd = c and c:FindFirstChild("Head")
-        if hd and Pr.head then
-            local w = S.cb_hit and Vector3.new(S.cb_hitsize, S.cb_hitsize, S.cb_hitsize) or Pr.head
+        if hd and S.cb_hit and Pr.head then
+            local w = Vector3.new(S.cb_hitsize, S.cb_hitsize, S.cb_hitsize)
             if (hd.Size - w).Magnitude > 0.05 then hd.Size = w end
         end
         if Mv.clip ~= S.mv_noclip then Mv.setClip(S.mv_noclip) end
@@ -988,14 +987,21 @@ function HY.Start()
         end
     end)
 
-    HY:loop("ab", 1, Enum.RenderPriority.Last.Value + 6, function() AB.tick() end)
+    HY:loop("ab", 1, Enum.RenderPriority.Last.Value + 6, function()
+        if S.ab_on then AB.tick() end
+    end)
 
+    -- vis: полный выход, когда всё выключено
     HY:loop("vis", 0, Enum.RenderPriority.Last.Value + 2, function(dt)
         Vis.fr = Vis.fr + 1
         if os.clock() - Vis.ft >= 1 then
             Vis.fps = Vis.fr
             Vis.fr = 0
             Vis.ft = os.clock()
+        end
+        if not (S.esp_on or S.aim_on or S.trig_on or S.fps_on) then
+            Pool.flush()
+            return
         end
         Sus.tick(dt)
         Vis.acc = Vis.acc + dt
@@ -1053,8 +1059,7 @@ HY:conn(LP.CharacterAdded, function(c)
     end)
 end)
 
---==================== MENU =====================
--- формат: {"b", key, label}  или  {"s", key, label, min, max, dec}
+--==================== TABS =====================
 local TABS = {
     { n = "ESP", i = {
         { "b", "esp_on", "ESP" },
@@ -1062,7 +1067,7 @@ local TABS = {
         { "b", "esp_hp", "HP bar" },
         { "b", "esp_hpbg", "HP fon" },
         { "b", "esp_name", "Imya" },
-        { "b", "esp_dist", "Distanciya" },
+        { "b", "esp_dist", "Distanca" },
         { "b", "esp_tracer", "Tracer" },
         { "b", "esp_offs", "Strelka" },
         { "b", "esp_team", "Cvet komandy" },
@@ -1103,7 +1108,7 @@ local TABS = {
         { "b", "mv_owner", "Network owner" },
         { "s", "mv_speed", "Skorost", 0.1, 8, 2 },
         { "s", "mv_accel", "Uskorenie", 1, 60, 0 },
-        { "s", "mv_jump", "JumpPower 0=igra", 0, 300, 0 },
+        { "s", "mv_jump", "JumpPower 0=game", 0, 300, 0 },
         { "s", "mv_flyspd", "Skorost polyota", 5, 600, 0 },
         { "s", "void_y", "Void Y", -1000, 0, 0 },
     }},
@@ -1123,9 +1128,11 @@ local TABS = {
     }},
 }
 
-local gui, win, side, tabs, pages, selectTab
+--==================== MENU (LAZY) ==============
+local gui, win, tabs, pages, selectTab
 
 local function buildMenu()
+    if win then return end
     gui = newGui("HY_M")
     local vs = Cam.ViewportSize
     win = mk("Frame", {
@@ -1154,10 +1161,9 @@ local function buildMenu()
     cor(cb, 4)
     table.insert(wconns, cb.Activated:Connect(function() win.Visible = false end))
 
-    side = mk("Frame", { Position = UDim2.new(0,0,0,34), Size = UDim2.new(0, 78, 1, -34),
+    local side = mk("Frame", { Position = UDim2.new(0,0,0,34), Size = UDim2.new(0, 78, 1, -34),
         BackgroundColor3 = TH.bg2, BorderSizePixel = 0 }, win)
-    local sdl = mk("UIListLayout", { Padding = UDim.new(0,4),
-        SortOrder = Enum.SortOrder.LayoutOrder }, side)
+    mk("UIListLayout", { Padding = UDim.new(0,4), SortOrder = Enum.SortOrder.LayoutOrder }, side)
     local sdp = Instance.new("UIPadding", side)
     sdp.PaddingTop = UDim.new(0,8) sdp.PaddingBottom = UDim.new(0,8)
     sdp.PaddingLeft = UDim.new(0,6) sdp.PaddingRight = UDim.new(0,6)
@@ -1190,12 +1196,10 @@ local function buildMenu()
             ScrollBarThickness = 3, ScrollBarImageColor3 = S.acc,
             CanvasSize = UDim2.new(0,0,0,0),
             AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false }, content)
-        mk("UIListLayout", { Padding = UDim.new(0,5),
-            SortOrder = Enum.SortOrder.LayoutOrder }, pg)
+        mk("UIListLayout", { Padding = UDim.new(0,5), SortOrder = Enum.SortOrder.LayoutOrder }, pg)
 
         tabs[#tabs+1] = { b = tb }
         pages[#pages+1] = pg
-
         table.insert(wconns, tb.Activated:Connect(function() selectTab(ti) end))
 
         local ord = 0
@@ -1225,14 +1229,11 @@ local function buildMenu()
 
     selectTab(1)
 
-    -- перетаскивание окна
     local drag, ds, dp
     table.insert(wconns, head.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1
         or i.UserInputType == Enum.UserInputType.Touch then
-            drag = true
-            ds = i.Position
-            dp = win.Position
+            drag = true ds = i.Position dp = win.Position
         end
     end))
     table.insert(wconns, UIS.InputChanged:Connect(function(i)
@@ -1247,6 +1248,8 @@ local function buildMenu()
         or i.UserInputType == Enum.UserInputType.Touch then drag = false end
     end))
 end
+
+HY.BuildMenu = buildMenu
 
 --==================== MOBILE BUTTON ============
 local mob, pad
@@ -1287,17 +1290,14 @@ local function buildMobBtn()
     padBtn("+", 6,  function(v) Mv.vert = v end)
     padBtn("-", 58, function(v) Mv.vert = -v end)
 
-    -- тап = открыть/закрыть, свайп = перенести
     local moved = false
     local dragging = false
     local startPos, startOff = nil, nil
 
     table.insert(wconns, mob.Activated:Connect(function()
-        if moved then
-            moved = false
-            return
-        end
-        win.Visible = not win.Visible
+        if moved then moved = false return end
+        buildMenu()
+        if win then win.Visible = not win.Visible end
     end))
 
     table.insert(wconns, mob.InputBegan:Connect(function(i)
@@ -1329,6 +1329,7 @@ local function buildMobBtn()
     end))
 
     HY.Menu = function(state)
+        buildMenu()
         if state == nil then win.Visible = not win.Visible
         else win.Visible = state end
     end
@@ -1355,11 +1356,21 @@ end))
 --==================== INIT =====================
 Pr.capture()
 HY.Start()
-buildMenu()
+
+-- кнопка сразу, меню - позже (меньше объектов при инжекте)
+local function makeGuiParent()
+    if gui then return end
+    gui = newGui("HY_M")
+end
+makeGuiParent()
 buildMobBtn()
-win.Visible = true
+win = win  -- nil пока, меню строится по тапу
+
 HY.Ready = true
-notify("HYP "..HY.Ver, "Knopka \226\137\132 = menu", 4)
+task.delay(4, function()
+    buildMenu()
+    notify("HYP "..HY.Ver, "Knopka = menu", 3)
+end)
 
 --==================== UNLOAD ===================
 function HY.Unload()
