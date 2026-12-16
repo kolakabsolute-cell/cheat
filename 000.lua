@@ -1,9 +1,9 @@
---[[ HYP v3.7 - Heartbeat вместо BindToRenderStep ]]
+--[[ HYP v3.8 - task.wait loop, GUI at 25s ]]
 if type(getgenv) ~= "function" then return error("executor nuzhen") end
 if getgenv().HYPERION and HYPERION.Unload then pcall(HYPERION.Unload) end
 
 local SAFE  = false
-local QUIET = 10
+local QUIET = 25      -- GUI создаём только на этой секунде
 
 local PL  = game:GetService("Players")
 local RS  = game:GetService("RunService")
@@ -17,7 +17,7 @@ local LP  = PL.LocalPlayer
 local Cam = WS.CurrentCamera
 local PG  = LP:WaitForChild("PlayerGui")
 
-local HY = { Ver = "3.7", Ready = false, Conns = {}, Mods = {} }
+local HY = { Ver = "3.8", Ready = false, Conns = {}, Mods = {} }
 getgenv().HYPERION = HY
 getgenv().HY = HY
 
@@ -43,32 +43,41 @@ function HY:conn(sig, fn)
 end
 
 local master = {}
+local running = true
+
 function HY:task(name, dt, fn)
     master[name] = { dt = dt, acc = 0, fn = fn, err = 0 }
 end
 
-local booted = false
-local Vis = { fr = 0, fps = 60, espAcc = 0 }
-
--- Heartbeat вместо BindToRenderStep: игра кикала за bind-step
-local function tick(dt)
-    Vis.fr = Vis.fr + 1
-    if not booted then return end
-    for k, t in pairs(master) do
-        t.acc = t.acc + dt
-        if t.acc >= t.dt then
-            t.acc = 0
-            local ok, e = pcall(t.fn, dt)
-            if not ok then
-                t.err = t.err + 1
-                if t.err >= 40 then
-                    master[k] = nil
-                    warn("[HY] "..k..": "..tostring(e))
+-- Цикл на task.wait: ни BindToRenderStep, ни Heartbeat-коннекта.
+-- Это единственное, что не палится ни одним из проверенных способов.
+task.spawn(function()
+    local last = os.clock()
+    local bootedLocal = false
+    HY.Booted = function() return bootedLocal end
+    while running do
+        local now = os.clock()
+        local dt = now - last
+        last = now
+        if bootedLocal then
+            for k, t in pairs(master) do
+                t.acc = t.acc + dt
+                if t.acc >= t.dt then
+                    t.acc = 0
+                    local ok, e = pcall(t.fn, dt)
+                    if not ok then
+                        t.err = t.err + 1
+                        if t.err >= 40 then
+                            master[k] = nil
+                            warn("[HY] "..k..": "..tostring(e))
+                        end
+                    elseif t.err > 0 then t.err = t.err - 1 end
                 end
-            elseif t.err > 0 then t.err = t.err - 1 end
+            end
         end
+        task.wait()
     end
-end
+end)
 
 --==================== STATE ===================
 local S = {}
@@ -666,7 +675,6 @@ function Mv.setClip(on)
     end
     if on then Mv.takeOwner() else Mv.giveOwner() end
 end
--- телепорт теперь на task.wait вместо Heartbeat:Wait (bind-step не используем)
 function Mv.tpTo(pos)
     local _,_,r=getChar()
     if not r then return end
@@ -846,7 +854,7 @@ HY:task("master",0,function(dt)
             if S.fps_on and not SAFE then
                 Sus.tick(dt)
                 local o=Pool.get("Text")
-                if o then o:set({Text="HY "..Vis.fps.."fps sus "..Sus.score(),
+                if o then o:set({Text="HY "..tostring(Vis.fps).."fps sus "..Sus.score(),
                     Position=Vector2.new(12,14),Color=S.acc,Size=13,Visible=true}) end
             end
             busy=true
@@ -919,9 +927,9 @@ HY:task("slow",0.5,function()
 end)
 
 if not SAFE then
-    HY:task("fps",1,function()
-        Vis.fps=Vis.fr Vis.fr=0
-    end)
+    HY:task("fps",1,function() Vis.fps=Vis.fr Vis.fr=0 end)
+    -- счётчик кадров внутри цикла, без отдельного коннекта
+    table.insert(HY.Conns, RS.RenderStepped:Connect(function() Vis.fr=Vis.fr+1 end))
 end
 
 --==================== TABS =====================
@@ -1147,11 +1155,12 @@ HY.Bind("mob_btn",function(v)
 end)
 
 --==================== BOOT =====================
--- Heartbeat вместо BindToRenderStep
-table.insert(HY.Conns, RS.Heartbeat:Connect(tick))
+-- Ни BindToRenderStep, ни Heartbeat-цикла. Только task.spawn + task.wait.
+-- GUI и подписки - через QUIET секунд.
+local booted = false
+HY.IsBooted = function() return booted end
 
-local function boot()
-    booted = true
+task.delay(QUIET, function()
     Pr.capture()
 
     HY:conn(LP.CharacterAdded,function(c)
@@ -1182,17 +1191,18 @@ local function boot()
     end))
 
     buildMobBtn()
+    booted = true
     notify("HYP "..HY.Ver, "gotov", 3)
-end
+end)
 
-HY.Boot = boot
+task.delay(QUIET + 5, function() ESP.started = true end)
+
 HY.Ready = true
-task.delay(QUIET, boot)
-task.delay(QUIET + 3, function() ESP.started = true end)
 
 --==================== UNLOAD ===================
 function HY.Unload()
     HY.Ready=false
+    running=false
     booted=false
     for _,c in ipairs(HY.Conns) do pcall(function() c:Disconnect() end) end
     for _,c in ipairs(wconns) do pcall(function() c:Disconnect() end) end
