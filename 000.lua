@@ -2,7 +2,7 @@
 if type(getgenv) ~= "function" then return error("executor nuzhen") end
 if getgenv().HYPERION and HYPERION.Unload then pcall(HYPERION.Unload) end
 
-local SAFE  = false
+local SAFE  = true
 local QUIET = 45
 
 local PL  = game:GetService("Players")
