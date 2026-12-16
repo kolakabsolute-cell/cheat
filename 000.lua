@@ -1,4 +1,4 @@
---[[ HYP v3.2 - hook-free, mobile, lazy menu ]]
+--[[ HYP v3.3 - hook-free, mobile, ESP-safe ]]
 if type(getgenv) ~= "function" then return error("нужен executor") end
 if getgenv().HYPERION and HYPERION.Unload then pcall(HYPERION.Unload) end
 
@@ -8,12 +8,13 @@ local UIS = game:GetService("UserInputService")
 local TS  = game:GetService("TweenService")
 local VIM = game:GetService("VirtualInputManager")
 local Lit = game:GetService("Lighting")
+local CG  = game:GetService("CoreGui")
 local WS  = workspace
 local LP  = PL.LocalPlayer
 local Cam = WS.CurrentCamera
 local PG  = LP:WaitForChild("PlayerGui")
 
-local HY = { Ver = "3.2", Ready = false, Loops = {}, Conns = {}, Mods = {} }
+local HY = { Ver = "3.3", Ready = false, Loops = {}, Conns = {}, Mods = {} }
 getgenv().HYPERION = HY
 getgenv().HY = HY
 
@@ -80,10 +81,13 @@ end
 
 local function D(k, v) S[k] = v end
 D("acc", Color3.fromRGB(150,95,255))
-D("fps_on", true)
+D("fps_on", false)
 D("mob_btn", true)
+D("rend_core", true)
+D("esp_delay", 6)
 
-D("esp_on", true)      D("esp_box", true)     D("esp_hp", true)
+-- ESP: выключено по умолчанию
+D("esp_on", false)     D("esp_box", true)     D("esp_hp", true)
 D("esp_hpbg", false)   D("esp_name", false)   D("esp_dist", false)
 D("esp_tracer", false) D("esp_offs", false)   D("esp_team", true)
 D("esp_rain", false)   D("esp_npcs", false)
@@ -128,11 +132,11 @@ local function mk(cl, pr, pa)
     i.Parent = pa
     return i
 end
-local function newGui(name)
+local function newGui(name, parent)
     local g = Instance.new("ScreenGui")
     g.Name = name g.ResetOnSpawn = false g.DisplayOrder = 100
     g.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    g.Parent = PG
+    g.Parent = parent or PG
     return g
 end
 
@@ -162,21 +166,32 @@ end
 HY.Notify = notify
 
 --==================== RENDER POOL =============
-local RGui = newGui("HY_R")
-local function shapeObj()
+-- Все объекты создаются ОДИН раз при загрузке (Prefill).
+-- В бою: только Visible / Position / Color. Никакого Instance.new.
+local RGui = newGui("HY_R", S.rend_core and CG or PG)
+local Pool = { free = {}, live = {}, made = 0 }
+HY.Pool = Pool
+
+local function makeShape()
     local f = mk("Frame", { BorderSizePixel=0, BackgroundColor3=Color3.new(1,1,1) }, RGui)
     local s = stk(f, Color3.new(1,1,1), 1)
     s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     local cn = cor(f, 6)
+    local filled = false
     return { set = function(_, p)
         if p.Position then f.Position = UDim2.fromOffset(p.Position.X, p.Position.Y) end
         if p.Size then f.Size = UDim2.fromOffset(math.max(p.Size.X,1), math.max(p.Size.Y,1)) end
-        if p.Radius then f.Size = UDim2.fromOffset(p.Radius*2, p.Radius*2) cn.CornerRadius = UDim.new(1,0) end
+        if p.Radius then
+            f.Size = UDim2.fromOffset(p.Radius*2, p.Radius*2)
+            cn.CornerRadius = UDim.new(1,0)
+        end
         if p.Color then f.BackgroundColor3 = p.Color s.Color = p.Color end
         if p.Thickness then s.Thickness = p.Thickness end
         if p.Filled ~= nil then
-            f.BackgroundTransparency = p.Filled and (p.Transparency or 0) or 1
+            filled = p.Filled
+            f.BackgroundTransparency = filled and (p.Transparency or 0) or 1
         end
+        if p.Transparency ~= nil and not filled then s.Transparency = p.Transparency end
         if p.From and p.To then
             local d = p.To - p.From
             f.Position = UDim2.fromOffset(p.From.X, p.From.Y)
@@ -186,7 +201,8 @@ local function shapeObj()
         if p.Visible ~= nil then f.Visible = p.Visible end
     end }
 end
-local function textObj()
+
+local function makeText()
     local f = mk("TextLabel", { BackgroundTransparency=1, Size=UDim2.fromOffset(300,14),
         Font=Enum.Font.GothamMedium, TextColor3=Color3.new(1,1,1),
         AnchorPoint=Vector2.new(0.5,0.5), BorderSizePixel=0 }, RGui)
@@ -212,19 +228,16 @@ local function renderNew(kind)
             end }
         end
     end
-    if kind == "Text" then return textObj() end
-    return shapeObj()
+    if kind == "Text" then return makeText() end
+    return makeShape()
 end
-
-local Pool = { free = {}, live = {}, made = 0 }
-HY.Pool = Pool
 
 function Pool.get(kind)
     local p = Pool.free[kind]
     if not p then p = {} Pool.free[kind] = p end
     local o = table.remove(p)
     if not o then
-        if Pool.made >= 120 then return nil end
+        if Pool.made >= 130 then return nil end
         o = renderNew(kind)
         Pool.made = Pool.made + 1
     end
@@ -245,6 +258,24 @@ function Pool.flush()
         end
     end
     Pool.live = {}
+end
+
+-- пред-создание: всё в момент инжекта, а не в бою
+function Pool.prefill(kind, n)
+    local p = Pool.free[kind]
+    if not p then p = {} Pool.free[kind] = p end
+    for _ = 1, n do
+        local o = renderNew(kind)
+        pcall(function() o:set({ Visible = false }) end)
+        p[#p+1] = o
+        Pool.made = Pool.made + 1
+    end
+end
+
+HY.ReparentRender = function()
+    pcall(function()
+        RGui.Parent = S.rend_core and CG or PG
+    end)
 end
 
 --==================== WIDGETS =================
@@ -299,17 +330,11 @@ local function wSlider(par, key, label, mn, mx, dec, order)
     cor(tr,2)
     local fl = mk("Frame", { Size=UDim2.fromScale(0,1), BackgroundColor3=S.acc, BorderSizePixel=0 }, tr)
     cor(fl,2)
-
     local function rend(v)
-        if key == "mv_jump" and v == 0 then
-            vl.Text = "game"
-        else
-            vl.Text = tostring(v)
-        end
+        vl.Text = (key == "mv_jump" and v == 0) and "game" or tostring(v)
         fl.Size = UDim2.fromScale(M.c((v-mn)/math.max(mx-mn, 0.001), 0, 1), 1)
     end
     rend(S[key])
-
     local drag = false
     local function apply(inp)
         local rel = M.c((inp.Position.X - tr.AbsolutePosition.X)/math.max(tr.AbsoluteSize.X,1), 0, 1)
@@ -376,7 +401,6 @@ end
 
 --==================== PRESERVE ================
 local Pr = { jp = nil, ws = nil, head = nil, ready = false }
-
 function Pr.capture()
     local c, h = getChar()
     if not h then return end
@@ -391,7 +415,6 @@ end
 
 --==================== SUSPICION ===============
 local Sus = { sp = 0, tp = 0, fr = 0, last = nil }
-
 function Sus.tick(dt)
     local _, _, r = getChar()
     if not r then return end
@@ -403,7 +426,6 @@ function Sus.tick(dt)
     Sus.last = r.Position
     if r.AssemblyLinearVelocity.Y < -400 then Sus.fr = Sus.fr + dt end
 end
-
 function Sus.score()
     return math.floor(Sus.sp*6 + Sus.tp*12 + Sus.fr*3)
 end
@@ -412,21 +434,20 @@ end
 local ESP = {}
 HY.Mods.ESP = ESP
 local geo = {}
+ESP.started = false
 
 function ESP.list()
     local out = {}
     local cp = Cam.CFrame.Position
-    if S.esp_on then
-        for _, p in ipairs(PL:GetPlayers()) do
-            if p ~= LP then
-                local c = p.Character
-                local h = c and c:FindFirstChildOfClass("Humanoid")
-                local r = c and (c:FindFirstChild("HumanoidRootPart") or c.PrimaryPart)
-                if c and h and r and h.Health > 0 then
-                    local d = (r.Position - cp).Magnitude
-                    if d <= S.esp_maxdist then
-                        out[#out+1] = { pl = p, c = c, h = h, r = r, n = p.DisplayName, d = d, k = "p" }
-                    end
+    for _, p in ipairs(PL:GetPlayers()) do
+        if p ~= LP then
+            local c = p.Character
+            local h = c and c:FindFirstChildOfClass("Humanoid")
+            local r = c and (c:FindFirstChild("HumanoidRootPart") or c.PrimaryPart)
+            if c and h and r and h.Health > 0 then
+                local d = (r.Position - cp).Magnitude
+                if d <= S.esp_maxdist then
+                    out[#out+1] = { pl=p, c=c, h=h, r=r, n=p.DisplayName, d=d, k="p" }
                 end
             end
         end
@@ -439,7 +460,7 @@ function ESP.list()
                 if h and r and h.Health > 0 then
                     local d = (r.Position - cp).Magnitude
                     if d <= S.esp_maxdist then
-                        out[#out+1] = { pl = nil, c = m, h = h, r = r, n = m.Name, d = d, k = "n" }
+                        out[#out+1] = { pl=nil, c=m, h=h, r=r, n=m.Name, d=d, k="n" }
                     end
                 end
             end
@@ -449,7 +470,7 @@ function ESP.list()
 end
 
 function ESP.update()
-    if not S.esp_on then return end
+    if not (S.esp_on and ESP.started) then return end
     local vp = Cam.ViewportSize
     for _, e in ipairs(ESP.list()) do
         local col
@@ -527,15 +548,13 @@ end
 --==================== AIM =====================
 local Aim = {}
 HY.Mods.Aim = Aim
-Aim.t = nil
-Aim.des = nil
-Aim.sw = 0
-Aim.react = 0
+Aim.t = nil Aim.des = nil Aim.sw = 0 Aim.react = 0
 
 function Aim.best()
     local best = nil
     local bestScore = S.aim_fov
-    local ms = Vector2.new(UIS:GetMouseLocation().X, UIS:GetMouseLocation().Y)
+    local loc = UIS:GetMouseLocation()
+    local ms = Vector2.new(loc.X, loc.Y)
     for _, e in ipairs(ESP.list()) do
         local friendly = (e.k == "p" and S.aim_team and e.pl.Team and e.pl.Team == LP.Team)
         if not friendly and not hasVis(e) then
@@ -577,8 +596,7 @@ end
 
 function Aim.update()
     if not S.aim_on then
-        Aim.des = nil
-        Aim.t = nil
+        Aim.des = nil Aim.t = nil
         return
     end
     local t = Aim.best()
@@ -587,10 +605,7 @@ function Aim.update()
         Aim.sw = os.clock()
         Aim.react = S.aim_hum and M.rr(0, S.aim_react)/1000 or 0
     end
-    if not Aim.t then
-        Aim.des = nil
-        return
-    end
+    if not Aim.t then Aim.des = nil return end
     if os.clock() - Aim.sw < Aim.react then
         Aim.des = Cam.CFrame
         return
@@ -599,13 +614,12 @@ function Aim.update()
     local a = 1
     if S.aim_fall then
         local sp = Cam:WorldToViewportPoint(Aim.t.r.Position)
-        local ms = Vector2.new(UIS:GetMouseLocation().X, UIS:GetMouseLocation().Y)
-        local d = (Vector2.new(sp.X, sp.Y) - ms).Magnitude
+        local loc = UIS:GetMouseLocation()
+        local d = (Vector2.new(sp.X, sp.Y) - Vector2.new(loc.X, loc.Y)).Magnitude
         a = M.c(1 - d/S.aim_fov, 0.15, 1)
     end
     local k = M.c(1 - S.aim_smooth, 0.02, 1)
-    local a2 = k + (1-k)*a
-    local bl = Cam.CFrame:Lerp(goal, a2)
+    local bl = Cam.CFrame:Lerp(goal, k + (1-k)*a)
     if S.aim_hum then
         bl = bl * CFrame.Angles(0, math.rad(M.no(os.clock(), 0.7) * S.aim_amp), 0)
     end
@@ -615,9 +629,9 @@ end
 function Aim.drawFov()
     if not (S.aim_fovdraw and (S.aim_on or S.trig_on)) then return end
     local o = Pool.get("Circle")
-    local ms = UIS:GetMouseLocation()
+    local loc = UIS:GetMouseLocation()
     if o then
-        o:set({ Position=Vector2.new(ms.X, ms.Y), Radius=S.aim_fov, Color=S.acc,
+        o:set({ Position=Vector2.new(loc.X, loc.Y), Radius=S.aim_fov, Color=S.acc,
             Thickness=1, Filled=false, NumSides=64, Visible=true })
     end
 end
@@ -639,21 +653,20 @@ end
 
 function Trig.update()
     if not S.trig_on then
-        Trig.next = 0
-        Trig.left = 0
+        Trig.next = 0 Trig.left = 0
         return
     end
     local now = os.clock()
     if now < Trig.next then return end
-    local ms = UIS:GetMouseLocation()
-    local m2 = Vector2.new(ms.X, ms.Y)
+    local loc = UIS:GetMouseLocation()
+    local m2 = Vector2.new(loc.X, loc.Y)
     for _, e in ipairs(ESP.list()) do
         if not hasVis(e) then
             local sp, on = Cam:WorldToViewportPoint(e.r.Position)
             if on and (Vector2.new(sp.X, sp.Y) - m2).Magnitude <= S.trig_fov then
                 if Trig.left <= 0 then Trig.left = S.trig_burst end
                 Trig.left = Trig.left - 1
-                clickMouse(ms.X, ms.Y)
+                clickMouse(loc.X, loc.Y)
                 Sus.fr = Sus.fr + 1
                 Trig.next = now + (S.trig_delay + M.rr(0, S.trig_delay*0.4))/1000
                 return
@@ -666,11 +679,7 @@ end
 --==================== MOVE ====================
 local Mv = {}
 HY.Mods.Move = Mv
-Mv.fly = false
-Mv.clip = false
-Mv.vert = 0
-Mv.safe = nil
-Mv.own = nil
+Mv.fly = false Mv.clip = false Mv.vert = 0 Mv.safe = nil Mv.own = nil
 local fBV, fBG
 
 function Mv.takeOwner()
@@ -750,21 +759,15 @@ end
 local Wd = {}
 HY.Mods.World = Wd
 Wd.sv = nil
-
 function Wd.apply(on)
     if on then
         if not Wd.sv then
             Wd.sv = { b = Lit.Brightness, c = Lit.ClockTime, f = Lit.FogEnd, g = Lit.GlobalShadows }
         end
-        Lit.Brightness = 2
-        Lit.ClockTime = 14
-        Lit.FogEnd = 100000
-        Lit.GlobalShadows = false
+        Lit.Brightness = 2 Lit.ClockTime = 14 Lit.FogEnd = 100000 Lit.GlobalShadows = false
     elseif Wd.sv then
-        Lit.Brightness = Wd.sv.b
-        Lit.ClockTime = Wd.sv.c
-        Lit.FogEnd = Wd.sv.f
-        Lit.GlobalShadows = Wd.sv.g
+        Lit.Brightness = Wd.sv.b Lit.ClockTime = Wd.sv.c
+        Lit.FogEnd = Wd.sv.f Lit.GlobalShadows = Wd.sv.g
         Wd.sv = nil
     end
 end
@@ -772,9 +775,7 @@ end
 --==================== COMBAT ==================
 local Cb = {}
 HY.Mods.Cb = Cb
-Cb.last = 0
-Cb.cache = nil
-
+Cb.last = 0 Cb.cache = nil
 function Cb.scan()
     if Cb.cache then return Cb.cache end
     Cb.cache = {}
@@ -800,24 +801,18 @@ function Cb.scan()
     end)
     return Cb.cache
 end
-
 function Cb.attack(e)
     local dir = e and (e.r.Position - Cam.CFrame.Position) or Cam.CFrame.LookVector
     for _, f in ipairs(Cb.scan()) do pcall(f, dir) end
-    local ms = UIS:GetMouseLocation()
-    clickMouse(ms.X, ms.Y)
+    local loc = UIS:GetMouseLocation()
+    clickMouse(loc.X, loc.Y)
 end
 
 --==================== ANTIBAN =================
 local AB = {}
 HY.Mods.AB = AB
-AB.lc = 0
-AB.lm = 0
-AB.lj = 0
-AB.inj = false
-AB.chChecked = false
-AB.legacy = nil
-AB.ch = nil
+AB.lc = 0 AB.lm = 0 AB.lj = 0 AB.inj = false
+AB.chChecked = false AB.legacy = nil AB.ch = nil
 AB.phr = { "go next","gg","nice","ok","wait","lag?","hmm","close","wp","again","yo","brb" }
 
 function AB.findChat()
@@ -902,8 +897,7 @@ function HY.Start()
     end)
 
     HY:loop("mv", 0, Enum.RenderPriority.Character.Value + 1, function(dt)
-        local need = (S.mv_speed > 1.001) or (not S.mv_blend and Pr.ws)
-            or S.mv_air or S.mv_infj
+        local need = (S.mv_speed > 1.001) or (not S.mv_blend and Pr.ws) or S.mv_air or S.mv_infj
         if not need then return end
         local c, h, r = getChar()
         if not (c and h) then return end
@@ -932,6 +926,7 @@ function HY.Start()
         end
     end)
 
+    -- fly-цикл живёт только при включённом полёте
     HY:loop("fly", 0, Enum.RenderPriority.Character.Value + 2, function()
         if not Mv.fly then return end
         local c, h = getChar()
@@ -942,12 +937,11 @@ function HY.Start()
         local mv = h.MoveDirection * S.mv_flyspd + Vector3.new(0, v * S.mv_flyspd, 0)
         if fBV then fBV.Velocity = mv end
         if fBG then fBG.CFrame = Cam.CFrame end
+        if pad and pad.Parent then pad.Visible = MOB and S.mob_btn end
     end)
 
-    -- keep: работает только когда что-то реально нужно менять
     HY:loop("keep", 0.5, Enum.RenderPriority.Last.Value, function()
-        local need = (S.mv_jump > 0) or S.cb_hit or (Mv.clip ~= S.mv_noclip)
-        if not need then return end
+        if not (S.mv_jump > 0 or S.cb_hit or Mv.clip ~= S.mv_noclip) then return end
         if not Pr.ready then return end
         local _, h = getChar()
         if h and S.mv_jump > 0 then
@@ -991,22 +985,18 @@ function HY.Start()
         if S.ab_on then AB.tick() end
     end)
 
-    -- vis: полный выход, когда всё выключено
     HY:loop("vis", 0, Enum.RenderPriority.Last.Value + 2, function(dt)
-        Vis.fr = Vis.fr + 1
-        if os.clock() - Vis.ft >= 1 then
-            Vis.fps = Vis.fr
-            Vis.fr = 0
-            Vis.ft = os.clock()
-        end
         if not (S.esp_on or S.aim_on or S.trig_on or S.fps_on) then
             Pool.flush()
             return
         end
+        Vis.fr = Vis.fr + 1
+        if os.clock() - Vis.ft >= 1 then
+            Vis.fps = Vis.fr Vis.fr = 0 Vis.ft = os.clock()
+        end
         Sus.tick(dt)
         Vis.acc = Vis.acc + dt
-        local iv = 1 / math.max(S.esp_hz, 5)
-        if Vis.acc >= iv then
+        if Vis.acc >= 1/math.max(S.esp_hz, 5) then
             Vis.acc = 0
             ESP.update()
         end
@@ -1024,17 +1014,19 @@ function HY.Start()
         Pool.flush()
     end)
 
-    HY:loop("pad", 0.3, Enum.RenderPriority.Last.Value + 5, function()
-        if pad and pad.Parent then
-            pad.Visible = MOB and S.mob_btn and Mv.fly
-        end
+    HY.Bind("mv_fly", function(v)
+        Mv.setFly(v)
+        if pad and pad.Parent then pad.Visible = v and MOB and S.mob_btn end
     end)
-
-    HY.Bind("mv_fly", function(v) Mv.setFly(v) end)
     HY.Bind("w_bright", function(v) Wd.apply(v) end)
     HY.Bind("w_fog", function(v)
         if v then Lit.FogEnd = 300
         elseif Wd.sv then Lit.FogEnd = Wd.sv.f end
+    end)
+    HY.Bind("rend_core", function() HY.ReparentRender() end)
+    HY.Bind("mob_btn", function(v)
+        if pad and pad.Parent and not Mv.fly then pad.Visible = false end
+        if mob then mob.Visible = v end
     end)
 end
 
@@ -1125,13 +1117,15 @@ local TABS = {
         { "b", "ab_idle", "Idle dvizhenie" },
         { "b", "fps_on", "Vodyanoy znak" },
         { "b", "mob_btn", "Knopka menu" },
+        { "b", "rend_core", "Render v CoreGui" },
+        { "s", "esp_delay", "Zaderzhka ESP (s)", 0, 30, 0 },
     }},
 }
 
 --==================== MENU (LAZY) ==============
 local gui, win, tabs, pages, selectTab
 
-local function buildMenu()
+function HY.BuildMenu()
     if win then return end
     gui = newGui("HY_M")
     local vs = Cam.ViewportSize
@@ -1159,7 +1153,7 @@ local function buildMenu()
         Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = TH.sub,
         AutoButtonColor = false }, head)
     cor(cb, 4)
-    table.insert(wconns, cb.Activated:Connect(function() win.Visible = false end))
+    table.insert(wconns, cb.Activated:Connect(function() if win then win.Visible = false end end))
 
     local side = mk("Frame", { Position = UDim2.new(0,0,0,34), Size = UDim2.new(0, 78, 1, -34),
         BackgroundColor3 = TH.bg2, BorderSizePixel = 0 }, win)
@@ -1174,8 +1168,7 @@ local function buildMenu()
     cdp.PaddingTop = UDim.new(0,8) cdp.PaddingBottom = UDim.new(0,8)
     cdp.PaddingLeft = UDim.new(0,8) cdp.PaddingRight = UDim.new(0,8)
 
-    tabs = {}
-    pages = {}
+    tabs = {} pages = {}
     selectTab = function(idx)
         for i, t in ipairs(tabs) do
             t.b.BackgroundColor3 = (i == idx) and TH.bg3 or TH.bg2
@@ -1219,14 +1212,11 @@ local function buildMenu()
             wButton(pg, "Skinut vse", ord, function()
                 if Mv.fly then Mv.setFly(false) end
                 if Mv.clip then Mv.setClip(false) end
-                Mv.giveOwner()
-                Wd.apply(false)
-                Pr.capture()
+                Mv.giveOwner() Wd.apply(false) Pr.capture()
                 notify("Reset", "vse skinuto")
             end)
         end
     end
-
     selectTab(1)
 
     local drag, ds, dp
@@ -1240,7 +1230,7 @@ local function buildMenu()
         if drag and (i.UserInputType == Enum.UserInputType.MouseMovement
         or i.UserInputType == Enum.UserInputType.Touch) then
             local d = i.Position - ds
-            win.Position = UDim2.new(dp.X.Scale, dp.X.Offset + d.X, dp.Y.Scale, dp.Y.Offset + d.Y)
+            if win then win.Position = UDim2.new(dp.X.Scale, dp.X.Offset + d.X, dp.Y.Scale, dp.Y.Offset + d.Y) end
         end
     end))
     table.insert(wconns, UIS.InputEnded:Connect(function(i)
@@ -1248,8 +1238,6 @@ local function buildMenu()
         or i.UserInputType == Enum.UserInputType.Touch then drag = false end
     end))
 end
-
-HY.BuildMenu = buildMenu
 
 --==================== MOBILE BUTTON ============
 local mob, pad
@@ -1296,19 +1284,16 @@ local function buildMobBtn()
 
     table.insert(wconns, mob.Activated:Connect(function()
         if moved then moved = false return end
-        buildMenu()
+        HY.BuildMenu()
         if win then win.Visible = not win.Visible end
     end))
 
     table.insert(wconns, mob.InputBegan:Connect(function(i)
         if i.UserInputType ~= Enum.UserInputType.Touch
         and i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-        dragging = true
-        moved = false
-        startPos = i.Position
-        startOff = mob.Position
+        dragging = true moved = false
+        startPos = i.Position startOff = mob.Position
     end))
-
     table.insert(wconns, UIS.InputChanged:Connect(function(i)
         if not dragging then return end
         if i.UserInputType ~= Enum.UserInputType.Touch
@@ -1321,7 +1306,6 @@ local function buildMobBtn()
             M.c(startOff.X.Offset + d.X, 6, math.max(6, v.X - s2.X - 6)),
             M.c(startOff.Y.Offset + d.Y, 6, math.max(6, v.Y - s2.Y - 6)))
     end))
-
     table.insert(wconns, UIS.InputEnded:Connect(function(i)
         if i.UserInputType ~= Enum.UserInputType.Touch
         and i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
@@ -1329,9 +1313,9 @@ local function buildMobBtn()
     end))
 
     HY.Menu = function(state)
-        buildMenu()
-        if state == nil then win.Visible = not win.Visible
-        else win.Visible = state end
+        HY.BuildMenu()
+        if state == nil then if win then win.Visible = not win.Visible end
+        else if win then win.Visible = state end end
     end
 end
 
@@ -1350,26 +1334,37 @@ table.insert(wconns, UIS.InputBegan:Connect(function(i, gp)
     elseif i.KeyCode == Enum.KeyCode.T then
         HY.Set("trig_on", not S.trig_on)
         notify("TRIG", S.trig_on and "on" or "off", 1)
+    elseif i.KeyCode == Enum.KeyCode.E then
+        HY.Set("esp_on", not S.esp_on)
+        notify("ESP", S.esp_on and "on" or "off", 1)
     end
 end))
 
 --==================== INIT =====================
 Pr.capture()
+
+-- предзаполняем пул СЕЙЧАС, чтобы в бою не было Instance.new
+if not HY.Cap.Draw then
+    Pool.prefill("Square", 40)
+    Pool.prefill("Text", 24)
+    Pool.prefill("Line", 8)
+    Pool.prefill("Circle", 2)
+end
+
 HY.Start()
 
--- кнопка сразу, меню - позже (меньше объектов при инжекте)
-local function makeGuiParent()
-    if gui then return end
-    gui = newGui("HY_M")
-end
-makeGuiParent()
+gui = newGui("HY_M")
 buildMobBtn()
-win = win  -- nil пока, меню строится по тапу
 
 HY.Ready = true
-task.delay(4, function()
-    buildMenu()
-    notify("HYP "..HY.Ver, "Knopka = menu", 3)
+notify("HYP "..HY.Ver, "Knopka = menu | E = ESP", 3)
+
+-- ESP включается с задержкой: окно серверной проверки проходит чисто
+task.delay(S.esp_delay, function()
+    ESP.started = true
+    if S.esp_on then
+        notify("ESP", "gotov (zaderzhka proshla)", 2)
+    end
 end)
 
 --==================== UNLOAD ===================
@@ -1396,7 +1391,7 @@ function HY.Unload()
         if hd then hd.Size = Pr.head end
     end
     pcall(function() RGui:Destroy() end)
-    pcall(function() gui:Destroy() end)
+    pcall(function() if gui then gui:Destroy() end end)
     pcall(function() nG:Destroy() end)
     getgenv().HYPERION = nil
     getgenv().HY = nil
