@@ -1,8 +1,10 @@
---[[==================================================================================
-                       H Y P E R I O N   //   SILENT MOBILE  v2.1
-   hook-free (0 patched metatables) + меню + мобильная кнопка + anti-ban layer.
-   Анти-бан: Preserve (игровые значения), чат-протокол, throttle, метрика подозрительности.
-===================================================================================]]
+--[[================================================================================
+                    H Y P E R I O N   //   DIAGNOSTIC BUILD  v2.3
+   Всё выключено по умолчанию. Задача: найти модуль, который вызывает кик.
+   Tab "Bisect": включай группы по одной, либо запустив "Автотест" —
+   он по 20 сек включает следующую группу и ПИШЕТ ЛОГ В ФАЙЛ.
+   После кика: заходи снова -> Bisect -> "Прочитать лог".
+================================================================================]]
 
 if type(getgenv) ~= "function" then return error("[HYPERION] нужен executor") end
 if getgenv().HYPERION and type(getgenv().HYPERION.Unload) == "function" then pcall(getgenv().HYPERION.Unload) end
@@ -13,35 +15,24 @@ local RS       = game:GetService("RunService")
 local UIS      = game:GetService("UserInputService")
 local TS       = game:GetService("TweenService")
 local HttpS    = game:GetService("HttpService")
-local CG       = game:GetService("CoreGui")
 local VIM      = game:GetService("VirtualInputManager")
 local Lighting = game:GetService("Lighting")
 local WS       = workspace
 
-local LP  = Players.LocalPlayer
-local Cam = WS.CurrentCamera
+local LP        = Players.LocalPlayer
+local Cam       = WS.CurrentCamera
+local PlayerGui = LP:WaitForChild("PlayerGui")
 
-local H = {
-    Version = "2.1",
-    Hooks   = false,
-    Ready   = false,
-    Loops   = {},
-    Conns   = {},
-    Errs    = {},
-    Modules = {},
-}
+local H = { Version = "2.3-diag", Ready = false, Loops = {}, Conns = {}, Errs = {}, Modules = {} }
 getgenv().HYPERION = H
 
 H.Cap = {
     Drawing = (function() local o,v = pcall(function() return Drawing and Drawing.new end) return o and v ~= nil end)(),
     FileIO  = (function() local o = pcall(function()
                   return type(writefile)=="function" and type(readfile)=="function" and type(isfile)=="function"
-              end)
-                return o end)(),
+              end) return o end)(),
     Debug   = (function() local o = pcall(function() return type(debug.getconstants)=="function" end) return o end)(),
-    Synth   = (function() local o = pcall(function() return syn and syn.flags end) return o end)(),
 }
-
 local okEx, ex = pcall(function() return identifyexecutor and identifyexecutor() or "unknown" end)
 H.Executor = okEx and tostring(ex) or "unknown"
 
@@ -56,9 +47,9 @@ function M.norm(x,sd)
     local u = math.max(math.random(), 1e-9)
     return x + sd*math.sqrt(-2*math.log(u))*math.cos(2*math.pi*math.random())
 end
-function M.delay(base,spread) return math.abs(M.norm(base or 60, spread or 25))/1000 end
+function M.hdelay(base,spread) return math.abs(M.norm(base or 60, spread or 25))/1000 end
 
---================================================================== CONN / LOOP ====
+--================================================================== CORE ==========
 function H:conn(sig, fn)
     local c = sig:Connect(function(...)
         local ok, e = pcall(fn, ...)
@@ -83,7 +74,7 @@ function H:loop(name, dt, prio, fn)
             self.Errs[name] = errs
             if errs >= 30 then
                 RS:UnbindFromRenderStep(name); self.Loops[name] = nil
-                warn(("[HYPERION] модуль '%s' отключён: %s"):format(name, tostring(e)))
+                warn(("[HYPERION] '%s' отключён: %s"):format(name, tostring(e)))
             end
         elseif errs > 0 then errs -= 1; self.Errs[name] = errs end
     end)
@@ -91,111 +82,78 @@ end
 
 --================================================================== STATE =========
 local State, Defaults, meta = {}, {}, {}
-
-local function D(key, val, kind, ec)
-    Defaults[key] = val
-    State[key]    = val
-    meta[key]     = { kind = kind or type(val), ec = ec }
+local function D(k, v, kind, ec)
+    Defaults[k] = v; State[k] = v; meta[k] = { kind = kind or type(v), ec = ec }
 end
 
-function H.Set(key, v)
-    if State[key] == nil then return end
-    State[key] = v
-    local reg = H._reg and H._reg[key]
-    if reg then
-        if reg.widget and reg.widget.render then pcall(reg.widget.render, v) end
-        if reg.cb then pcall(reg.cb, v) end
+function H.Set(k, v)
+    if State[k] == nil then return end
+    State[k] = v
+    local r = H._reg and H._reg[k]
+    if r then
+        if r.widget and r.widget.render then pcall(r.widget.render, v) end
+        if r.cb then pcall(r.cb, v) end
     end
 end
-function H.Get(key) return State[key] end
-function H.Bind(key, fn)
+function H.Get(k) return State[k] end
+function H.Bind(k, fn)
     H._reg = H._reg or {}
-    H._reg[key] = H._reg[key] or {}
-    H._reg[key].cb = fn
+    H._reg[k] = H._reg[k] or {}
+    H._reg[k].cb = fn
 end
 
--- ключи -----------------------------------------------------------------------
--- UI
-D("ui_accent",  Color3.fromRGB(150,95,255), "color")
-D("menu_key",   Enum.KeyCode.Insert,        "keybind", "KeyCode")
-D("mob_btn",    true,  "bool")
-D("mob_size",   58,    "slider")
-D("mob_opac",   0.85,  "slider")
-D("show_fps",   true,  "bool")
-D("debug_log",  false, "bool")
+-- ---------------- defaults: ВСЁ ВЫКЛЮЧЕНО --------------------------------------
+D("ui_accent", Color3.fromRGB(150,95,255), "color")
+D("menu_key",  Enum.KeyCode.Insert, "keybind", "KeyCode")
+D("show_fps",  true,  "bool")
+D("debug_log", false, "bool")
+D("mob_btn",   true,  "bool")
+D("mob_size",  58,    "slider")
+D("mob_opac",  0.85,  "slider")
 -- aim
-D("aim_on",    false, "bool")
-D("aim_fov",   110,   "slider")
-D("aim_fovdraw", true, "bool")
-D("aim_fovcol", Color3.fromRGB(150,95,255), "color")
-D("aim_smooth", 0.18, "slider")
-D("aim_falloff", true, "bool")
-D("aim_human",  true, "bool")
-D("aim_amp",    1.3,  "slider")
-D("aim_freq",   0.7,  "slider")
-D("aim_react",  55,   "slider")
-D("aim_pred",   true, "bool")
-D("aim_lead",   0.10, "slider")
-D("aim_grav",   true, "bool")
-D("aim_vis",    true, "bool")
-D("aim_team",   false,"bool")
-D("aim_head",   true, "bool")
-D("aim_fp",     false,"bool")
-D("aim_trig",   false,"bool")
-D("aim_trig_delay", 75, "slider")
-D("aim_trig_fov",   28, "slider")
-D("key_aim", Enum.KeyCode.K, "keybind", "KeyCode")
+D("aim_on",false,"bool");    D("aim_fov",110,"slider")
+D("aim_fovdraw",true,"bool");D("aim_fovcol",Color3.fromRGB(150,95,255),"color")
+D("aim_smooth",0.18,"slider");D("aim_falloff",true,"bool")
+D("aim_human",true,"bool");  D("aim_amp",1.3,"slider")
+D("aim_freq",0.7,"slider");  D("aim_react",55,"slider")
+D("aim_pred",false,"bool");  D("aim_lead",0.10,"slider")
+D("aim_grav",true,"bool");   D("aim_vis",true,"bool")
+D("aim_team",false,"bool");  D("aim_head",true,"bool")
+D("aim_trig",false,"bool");  D("aim_trig_delay",75,"slider")
+D("aim_trig_fov",28,"slider")
 -- esp
-D("esp_on",      true, "bool")
-D("esp_players", true, "bool")
-D("esp_npcs",    false,"bool")
-D("esp_filter",  "",   "text")
-D("esp_box",     true, "bool")
-D("esp_corner",  false,"bool")
-D("esp_thick",   1,    "slider")
-D("esp_name",    true, "bool")
-D("esp_dist",    true, "bool")
-D("esp_hp",      true, "bool")
-D("esp_hpbg",    true, "bool")
-D("esp_tracer",  false,"bool")
-D("esp_tr_org",  "Bottom", "dropdown")
-D("esp_offs",    true, "bool")
-D("esp_team",    true, "bool")
-D("esp_rain",    false,"bool")
-D("esp_maxdist", 1500, "slider")
--- move  (mv_jump = 0 означает «игровое значение»)
-D("mv_speed",   1,     "slider")
-D("mv_mode",    "Blend","dropdown")
-D("mv_accel",   16,    "slider")
-D("mv_air",     false, "bool")     -- по умолчанию выключен: он меняет падение
-D("mv_jump",    0,     "slider")   -- 0 = не трогать JumpPower
-D("mv_infjump", false, "bool")
-D("mv_fly",     false, "bool")
-D("mv_flyspd",  60,    "slider")
-D("mv_owner",   false, "bool")     -- по умолчанию выключен: ownership-чанж палится
-D("mv_noclip",  false, "bool")
-D("mv_antivoid", true, "bool")
-D("void_y",     -80,   "slider")
-D("mv_tpstep",  24,    "slider")
-D("key_fly",     Enum.KeyCode.F, "keybind", "KeyCode")
-D("key_noclip",  Enum.KeyCode.X, "keybind", "KeyCode")
+D("esp_on",false,"bool");    D("esp_players",true,"bool")
+D("esp_npcs",false,"bool");  D("esp_filter","","text")
+D("esp_box",true,"bool");    D("esp_corner",false,"bool")
+D("esp_thick",1,"slider");   D("esp_name",true,"bool")
+D("esp_dist",true,"bool");   D("esp_hp",true,"bool")
+D("esp_hpbg",true,"bool");   D("esp_tracer",false,"bool")
+D("esp_tr_org","Bottom","dropdown")
+D("esp_offs",true,"bool");   D("esp_team",true,"bool")
+D("esp_rain",false,"bool");  D("esp_maxdist",1500,"slider")
+-- move
+D("mv_speed",1,"slider");    D("mv_mode","Blend","dropdown")
+D("mv_accel",16,"slider");   D("mv_air",false,"bool")
+D("mv_jump",0,"slider");     D("mv_infjump",false,"bool")
+D("mv_fly",false,"bool");    D("mv_flyspd",60,"slider")
+D("mv_owner",false,"bool");  D("mv_noclip",false,"bool")
+D("mv_antivoid",false,"bool");D("void_y",-80,"slider")
+D("mv_tpstep",24,"slider")
+D("key_fly",Enum.KeyCode.F,"keybind","KeyCode")
+D("key_noclip",Enum.KeyCode.X,"keybind","KeyCode")
+D("key_aim",Enum.KeyCode.K,"keybind","KeyCode")
 -- combat
-D("cb_hit",     false, "bool")
-D("cb_hitsize", 3.5,   "slider")
-D("cb_atk",     false, "bool")
-D("cb_range",   18,    "slider")
-D("cb_delay",   130,   "slider")
+D("cb_hit",false,"bool");    D("cb_hitsize",3.5,"slider")
+D("cb_atk",false,"bool");    D("cb_range",18,"slider")
+D("cb_delay",130,"slider")
 -- world
-D("w_fullbright", false, "bool")
-D("w_fog",        false, "bool")
--- анти-бан
-D("ab_on",     true,  "bool")   -- весь анти-бан слой
-D("ab_chat",   true,  "bool")   -- отвечать в чат от имени игрока
-D("ab_idle",   true,  "bool")   -- случайные движения, когда стоишь
-D("ab_chatgap", 90,   "slider") -- интервал сообщений, сек
-D("ab_movgap",  45,   "slider") -- интервал IdleEvent, сек
-D("ab_thresh",  100,  "slider") -- порог подозрительности
-D("ab_log",    false, "bool")
+D("w_fullbright",false,"bool"); D("w_fog",false,"bool")
+-- antiban
+D("ab_on",false,"bool");     D("ab_chat",true,"bool")
+D("ab_idle",true,"bool");    D("ab_chatgap",120,"slider")
+D("ab_movgap",60,"slider");  D("ab_thresh",100,"slider")
+-- bisect
+D("bs_every",20,"slider")
 
 --================================================================== THEME =========
 local TH = {
@@ -227,20 +185,38 @@ local function rootGui(name)
     local g = Instance.new("ScreenGui")
     g.Name = name; g.ResetOnSpawn = false; g.DisplayOrder = 100
     g.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    local ok = pcall(function() g.Parent = CG end)
-    if not ok or g.Parent ~= CG then g.Parent = LP:WaitForChild("PlayerGui") end
+    g.Parent = PlayerGui
     return g
 end
-local function log(...)
-    if State.debug_log then print("[HYPERION]", ...) end
+local function log(...) if State.debug_log then print("[HYPERION]", ...) end end
+
+--================================================================== FILE LOG ======
+local BLog = { path = "HYPERION", file = "bisect.txt" }
+function H.BLog(text)
+    local line = ("[%s] %s\n"):format(os.date("%H:%M:%S"), text)
+    print("[BISect] " .. text)
+    if not H.Cap.FileIO then return end
+    pcall(function()
+        if not isfolder(BLog.path) then makefolder(BLog.path) end
+        local full = joinpath(BLog.path, BLog.file)
+        local old = ""
+        if isfile and isfile(full) then old = readfile(full) end
+        if #old > 20000 then old = "" end          -- не раздуваем
+        writefile(full, old .. line)
+    end)
+end
+function H.BLogRead()
+    if not H.Cap.FileIO then return nil, "fileio недоступен" end
+    local full = joinpath(BLog.path, BLog.file)
+    if not (isfile and isfile(full)) then return nil, "лога нет" end
+    return readfile(full)
 end
 
 --================================================================== NOTIFY ========
 local Notify = {}; H.Notify = Notify
 local nGui, nList
 function Notify.Init()
-    nGui = rootGui("HYPERION_N")
-    nGui.DisplayOrder = 90
+    nGui = rootGui("Notifications"); nGui.DisplayOrder = 90
     nList = mk("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1,0),
         Position = UDim2.new(1,-12,0,12), Size = UDim2.new(0, H.Mobile and 210 or 250, 1,-24) }, nGui)
     mk("UIListLayout", { VerticalAlignment = Enum.VerticalAlignment.Top,
@@ -264,7 +240,7 @@ function Notify.Send(t, x, dur)
     TS:Create(bar, TweenInfo.new(.15), {BackgroundTransparency=0}):Play()
     TS:Create(a,  TweenInfo.new(.15), {TextTransparency=0}):Play()
     TS:Create(b,  TweenInfo.new(.15), {TextTransparency=0}):Play()
-    task.delay(dur or 2.8, function()
+    task.delay(dur or 3, function()
         if not f.Parent then return end
         pcall(function()
             TS:Create(f,  TweenInfo.new(.2), {BackgroundTransparency=1}):Play()
@@ -277,7 +253,7 @@ function Notify.Send(t, x, dur)
 end
 
 --================================================================== RENDER ========
-local RGui = nil
+local RGui
 H.Render = {}
 local RLayer = H.Render
 
@@ -306,10 +282,7 @@ local function guiShape()
     return { set = function(_,p)
         if p.Position then f.Position = UDim2.fromOffset(p.Position.X, p.Position.Y) end
         if p.Size then f.Size = UDim2.fromOffset(math.max(p.Size.X,1), math.max(p.Size.Y,1)) end
-        if p.Radius then
-            f.Size = UDim2.fromOffset(p.Radius*2, p.Radius*2)
-            cn.CornerRadius = UDim.new(1,0)
-        end
+        if p.Radius then f.Size = UDim2.fromOffset(p.Radius*2, p.Radius*2); cn.CornerRadius = UDim.new(1,0) end
         if p.Color then f.BackgroundColor3 = p.Color; s.Color = p.Color end
         if p.Thickness then s.Thickness = p.Thickness end
         if p.Filled ~= nil then
@@ -365,8 +338,7 @@ function Alloc.Flush()
 end
 
 --================================================================== WIDGETS =======
-local WReg = {}
-H._reg = WReg
+local WReg = {}; H._reg = WReg
 local conns = {}
 
 local function rowBase(par, label, order)
@@ -417,7 +389,7 @@ local function wSlider(par, key, label, mn, mx, dec, order)
     local fl = mk("Frame", { Size = UDim2.fromScale(0,1), BackgroundColor3 = acc(), BorderSizePixel = 0 }, tr)
     cor(fl,2)
     local function render(v)
-        val.Text = (dec == 0 and key == "mv_jump" and v == 0) and "game" or tostring(v)
+        val.Text = (key == "mv_jump" and v == 0) and "game" or tostring(v)
         fl.Size = UDim2.fromScale(M.clamp((v-mn)/math.max(mx-mn,0.001),0,1), 1)
     end
     local drag = false
@@ -475,7 +447,7 @@ H:conn(UIS.InputBegan, function(i, gp)
     H.Set(k, v)
 end)
 
-local function wKey(par, key, label, order, ec)
+local function wKey(par, key, label, order)
     local r = rowBase(par, label, order)
     local btn = mk("TextButton", { AnchorPoint = Vector2.new(1,0.5), Position = UDim2.new(1,-10,0.5,0),
         Size = UDim2.fromOffset(104,ROW-10), BackgroundColor3 = TH.bg, BorderSizePixel = 0,
@@ -531,10 +503,10 @@ local function wColor(par, key, label, order)
         local c = Color3.fromHSV(hh,ss,vv)
         State[key] = c; sw.BackgroundColor3 = c; sv.BackgroundColor3 = Color3.fromHSV(hh,1,1)
         hex.Text = ("#%02X%02X%02X"):format(math.floor(c.R*255+.5), math.floor(c.G*255+.5), math.floor(c.B*255+.5))
-        local reg = WReg[key]
-        if reg then
-            if reg.widget and reg.widget.render then pcall(reg.widget.render, c) end
-            if reg.cb then pcall(reg.cb, c) end
+        local rg = WReg[key]
+        if rg then
+            if rg.widget and rg.widget.render then pcall(rg.widget.render, c) end
+            if rg.cb then pcall(rg.cb, c) end
         end
     end
     commit()
@@ -583,19 +555,19 @@ end
 
 local function wText(par, str, order)
     return mk("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1,0,0,16), LayoutOrder = order or 0,
-        Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+        Font = Enum.Font.Gotham, TextSize = 12, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
         TextColor3 = TH.sub, Text = str }, par)
 end
 
 --================================================================== CONFIG IO =====
 local CFG = { path = "HYPERION" }
-local function enc(key, v)
+local function enc(k, v)
     local t = typeof(v)
     if t == "Color3" then return { __c = { v.R, v.G, v.B } } end
-    if t == "Enum"   then return { __e = (meta[key] and meta[key].ec) or "KeyCode", n = v.Name } end
+    if t == "Enum"   then return { __e = (meta[k] and meta[k].ec) or "KeyCode", n = v.Name } end
     return v
 end
-local function dec(key, v)
+local function dec(k, v)
     if type(v) == "table" then
         if v.__c then return Color3.new(v.__c[1] or 1, v.__c[2] or 1, v.__c[3] or 1) end
         if v.__e then
@@ -605,19 +577,19 @@ local function dec(key, v)
     end
     return v
 end
-function CFG.Save(name)
+function CFG.Save(n)
     if not H.Cap.FileIO then return false, "fileio недоступен" end
     if not isfolder(CFG.path) then makefolder(CFG.path) end
     local out = {}
     for k,v in pairs(State) do out[k] = enc(k, v) end
     local ok,e = pcall(function()
-        writefile(joinpath(CFG.path,(name or "cfg")..".json"), HttpS:JSONEncode(out))
+        writefile(joinpath(CFG.path,(n or "cfg")..".json"), HttpS:JSONEncode(out))
     end)
     return ok, e
 end
-function CFG.Load(name)
+function CFG.Load(n)
     if not H.Cap.FileIO then return false, "fileio недоступен" end
-    local f = joinpath(CFG.path,(name or "cfg")..".json")
+    local f = joinpath(CFG.path,(n or "cfg")..".json")
     if not (isfile and isfile(f)) then return false, "нет файла" end
     local ok, d = pcall(HttpS.JSONDecode, HttpS, readfile(f))
     if not ok then return false, "битый json" end
@@ -626,7 +598,7 @@ function CFG.Load(name)
 end
 
 --================================================================== UTILS ========
-function char()
+local function char()
     local c = LP.Character
     if not c then return nil end
     local hum  = c:FindFirstChildOfClass("Humanoid")
@@ -639,14 +611,14 @@ local rayP = RaycastParams.new()
 rayP.FilterType = Enum.RaycastFilterType.Exclude
 rayP.IgnoreWater = true
 
-function grounded()
+local function grounded()
     local _,_,root = char()
     if not root then return nil end
     rayP.FilterDescendantsInstances = { LP.Character }
     return WS:Raycast(root.Position, Vector3.new(0,-5.5,0), rayP)
 end
 
-function blocked(e)
+local function blocked(e)
     if not State.aim_vis then return false end
     rayP.FilterDescendantsInstances = { LP.Character, Cam }
     local o = Cam.CFrame.Position
@@ -656,62 +628,39 @@ function blocked(e)
 end
 
 --================================================================== PRESERVE ======
--- Запоминает игровые значения ДО нашей первой записи и откатывает к ним.
--- Главная защита от BAC-5518: больше не переписываем JumpPower/Head.Size/WalkSpeed
--- значения, которые установила игра.
 local Preserve = {}; H.Preserve = Preserve
-Preserve.base    = {}
-Preserve.ready   = false
-Preserve.writes  = {}
-local headOrig   = nil
+Preserve.base = {}; Preserve.ready = false; Preserve.writes = {}; Preserve.headOrig = nil
 
-local function wr(key, val)
-    Preserve.writes[key] = (Preserve.writes[key] or 0) + 1
-    log("write", key, tostring(val))
+local function wr(k, v)
+    Preserve.writes[k] = (Preserve.writes[k] or 0) + 1
+    log("write", k, tostring(v))
 end
 
 function Preserve.CaptureHum(hum)
     if not hum then return end
-    Preserve.base.JumpPower  = hum.JumpPower
-    Preserve.base.WalkSpeed  = hum.WalkSpeed
-    Preserve.base.JumpHeight = (hum.JumpHeight ~= hum.UseJumpPower) and hum.JumpHeight or nil
+    Preserve.base.JumpPower = hum.JumpPower
+    Preserve.base.WalkSpeed = hum.WalkSpeed
     Preserve.ready = true
     Preserve.writes = {}
-    log("capture", "JumpPower", hum.JumpPower, "WalkSpeed", hum.WalkSpeed)
+    log("capture JP", hum.JumpPower, "WS", hum.WalkSpeed)
 end
-
 function Preserve.CaptureHead(c)
     if not c then return end
     local hd = c:FindFirstChild("Head")
-    if hd and hd:IsA("BasePart") then headOrig = hd.Size end
+    if hd and hd:IsA("BasePart") then Preserve.headOrig = hd.Size end
 end
-
-function Preserve.WantJump()
-    local _, hum = char()
-    if not (hum and Preserve.base.JumpPower) then return nil end
-    if State.mv_jump and State.mv_jump > 0 then return State.mv_jump end
-    return Preserve.base.JumpPower
-end
-
 function Preserve.RestoreJump()
-    local want = Preserve.WantJump()
-    if not want then return end
+    if not Preserve.base.JumpPower then return end
+    local want = (State.mv_jump and State.mv_jump > 0) and State.mv_jump or Preserve.base.JumpPower
     local _, hum = char()
     if hum and math.abs(hum.JumpPower - want) > 0.5 then
         hum.JumpPower = want
         wr("JumpPower", want)
     end
 end
-
-function Preserve.WantHead()
-    if not headOrig then return nil end
-    if State.cb_hit then return Vector3.new(State.cb_hitsize, State.cb_hitsize, State.cb_hitsize) end
-    return headOrig
-end
-
 function Preserve.RestoreHead()
-    local want = Preserve.WantHead()
-    if not want then return end
+    if not Preserve.headOrig then return end
+    local want = State.cb_hit and Vector3.new(State.cb_hitsize, State.cb_hitsize, State.cb_hitsize) or Preserve.headOrig
     local c = LP.Character
     local hd = c and c:FindFirstChild("Head")
     if hd and hd:IsA("BasePart") and (hd.Size - want).Magnitude > 0.05 then
@@ -719,163 +668,41 @@ function Preserve.RestoreHead()
         wr("Head.Size", want)
     end
 end
-
 function H.Reset()
-    Preserve.base = {}; headOrig = nil; Preserve.ready = false
+    Preserve.base = {}; Preserve.headOrig = nil; Preserve.ready = false
     local c, hum = char()
     Preserve.CaptureHum(hum)
     Preserve.CaptureHead(c)
 end
 
-H:conn(LP.CharacterAdded, function(c)
-    Preserve.ready = false
-    Move = Move or {}          -- (Move объявлен ниже, но ссылка нужна здесь)
-    local hum = c:WaitForChild("Humanoid", 10)
-    Preserve.CaptureHum(hum)
-    Preserve.CaptureHead(c)
-    Move.noclipOn = false
-    Move.safe     = nil
-    if Move.fly then
-        task.wait(0.4)
-        Move.SetFly(false)
-        task.wait(0.1)
-        Move.SetFly(true)
-    elseif State.mv_noclip then
-        task.wait(0.4)
-        Move.SetNoclip(true)
-    end
-end)
-
---================================================================== ANTIBAN =======
--- Три вектора, по которым сервер отличает человека от скрипта:
---  1) молчание  — реальный игрок пишет в чат, скрипт нет;
---  2) статика   — реальный игрок шевелится/прыгает даже когда «отвлёкся»;
---  3) паттерн   — идеальная регулярность выдаёт машину.
--- Отсюда: чат-протокол + случайные микро-действия с джиттером.
-local AB = {}; H.Modules.AntiBan = AB
-AB.suspect = 0
-AB.lastChat = 0
-AB.lastMove = 0
-AB.chatQueue = {}
-
-AB.PHRASES = {
-    "go next", "gg", "nice", "ok", "wait", "one more", "lag?", "brb",
-    "re", "again", "hmm", "oops", "close", "no way", "let's go", "yo",
-    "what", "can someone help", "how do i", "anyone", "first time", "wp",
-}
-
-local function say(text)
-    pcall(function()
-        local ok = false
-        if type(textchat) == "function" then textchat(text); ok = true end
-        if not ok then
-            local rs = game:GetService("ReplicatedStorage")
-            local ev = rs:FindFirstChild("DefaultChatSystemChatEvents")
-            if ev then
-                local s = ev:FindFirstChild("SayMessageRequest")
-                if s then s:FireServer(text, "All"); ok = true end
-            end
-        end
-        if not ok then
-            local cs = LP:FindFirstChildOfClass("PlayerScripts")
-            log("no chat method")
-        end
-    end)
-    AB.lastChat = os.clock()
-end
-
-function AB.ChatTick()
-    if not (State.ab_on and State.ab_chat) then return end
-    local gap = State.ab_chatgap
-    if os.clock() - AB.lastChat < gap then return end
-    -- джиттер: никогда не дважды один и тот же интервал
-    AB.lastChat = os.clock()
-    say(AB.PHRASES[math.random(#AB.PHRASES)])
-end
-
--- микро-движение стоящего: реальный игрок редко стоит идеально неподвижно
-function AB.IdleTick()
-    if not (State.ab_on and State.ab_idle) then return end
-    local c, hum, root = char()
-    if not (c and hum and root) then return end
-    if not grounded() then return end
-    if hum.MoveDirection.Magnitude > 0.05 then return end     -- игрок уже движется
-
-    if os.clock() - AB.lastMove < State.ab_movgap then return end
-    AB.lastMove = os.clock()
-
-    -- короткий «шаг на месте»: толкаем направление и гасим его же
-    local dir = Vector3.new(M.rand(-1,1), 0, M.rand(-1,1))
-    if dir.Magnitude < 0.01 then dir = Vector3.xAxis end
-    dir = dir.Unit
-    task.spawn(function()
-        if not root.Parent then return end
-        hum.MoveDirection = dir
-        task.wait(M.rand(0.08, 0.22))
-        if root.Parent then hum.MoveDirection = Vector3.zero end
-    end)
-end
-
--- редкий прыжок: «игрок проверяет, работает ли прыжок»
-local lastAutoJump = 0
-function AB.JumpTick()
-    if not (State.ab_on and State.ab_idle) then return end
-    local c, hum, root = char()
-    if not (c and hum and root) then return end
-    if not grounded() then return end
-    if hum.MoveDirection.Magnitude > 0.1 then return end
-    if os.clock() - lastAutoJump < math.max(State.ab_movgap * 4, 25) then return end
-    if math.random() > 0.25 then return end
-    lastAutoJump = os.clock()
-    hum:ChangeState(Enum.HumanoidStateType.Jumping)
-end
-
-function AB.Start()
-    H:loop("hypr_ab", 1, Enum.RenderPriority.Last.Value + 6, function()
-        if not State.ab_on then return end
-        AB.ChatTick()
-        AB.IdleTick()
-        AB.JumpTick()
-    end)
-    say("hey")   -- сразу даём понять, что за клавиатурой живой человек
-end
-
 --================================================================== SUSPICION ====
--- Локальная метрика: что именно сервер мог заметить. Помогает ловить кик по частям.
 local Susp = {}; H.Susp = Susp
-Susp.data = { speed = 0, teleport = 0, prop = 0, fire = 0, fall = 0 }
+Susp.data = { speed = 0, teleport = 0, fire = 0, fall = 0 }
 Susp.lastPos = nil
-
 function Susp.Tick(dt)
     local c, hum, root = char()
     if not (c and hum and root) then return end
-
-    -- 1) превышение скорости относительно ожидаемой
     local base = Preserve.base.WalkSpeed or 16
-    local limit = base * math.max(State.mv_speed, 1)
-    if State.mv_mode == "Blend" then limit = base * 1.35 end
+    local limit = (State.mv_mode == "Blend") and (base * 1.35) or (base * math.max(State.mv_speed,1))
     local horiz = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude
-    if horiz > limit * 1.25 then
+    if horiz > limit * 1.3 then
         Susp.data.speed = M.clamp(Susp.data.speed + dt, 0, 999)
     elseif Susp.data.speed > 0 then
         Susp.data.speed = M.clamp(Susp.data.speed - dt * 0.5, 0, 999)
     end
-
-    -- 2) телепорт-скачки
     if Susp.lastPos then
-        local step = (root.Position - Susp.lastPos).Magnitude
-        if step > 45 * dt + 8 then Susp.data.teleport = Susp.data.teleport + 1 end
+        if (root.Position - Susp.lastPos).Magnitude > 45 * dt + 8 then Susp.data.teleport += 1 end
     end
     Susp.lastPos = root.Position
-
-    -- 3) падения
-    if root.AssemblyLinearVelocity.Y < -400 then Susp.data.fall = Susp.data.fall + dt end
+    if root.AssemblyLinearVelocity.Y < -400 then Susp.data.fall += dt end
 end
-
 function Susp.Score()
     local d = Susp.data
-    return math.floor(d.speed * 6 + d.teleport * 12 + Preserve.writes.Head and 0 or 0
-        + (Preserve.writes["Head.Size"] or 0) * 2 + d.fire * 3 + d.fall * 2)
+    return math.floor(d.speed*6 + d.teleport*12 + (Preserve.writes["Head.Size"] or 0)*2 + d.fire*3 + d.fall*2)
+end
+function Susp.Clear()
+    Susp.data = { speed = 0, teleport = 0, fire = 0, fall = 0 }
+    Susp.lastPos = nil
 end
 
 --================================================================== ESP ===========
@@ -893,8 +720,7 @@ function ESP.List()
                 if c and hum and root and hum.Health > 0 then
                     local d = (root.Position - Cam.CFrame.Position).Magnitude
                     if d <= State.esp_maxdist then
-                        out[#out+1] = { kind="p", inst=p, char=c, hum=hum, root=root,
-                                        name = p.DisplayName, dist = d }
+                        out[#out+1] = { kind="p", inst=p, char=c, hum=hum, root=root, name = p.DisplayName, dist = d }
                     end
                 end
             end
@@ -930,9 +756,7 @@ function ESP.List()
 end
 
 local function espColor(e)
-    if State.esp_rain then
-        return Color3.fromHSV((os.clock()*0.06 + e.dist*0.001) % 1, 0.7, 1)
-    end
+    if State.esp_rain then return Color3.fromHSV((os.clock()*0.06 + e.dist*0.001) % 1, 0.7, 1) end
     if e.kind == "p" then
         if State.esp_team and e.inst.Team then return e.inst.Team.Color end
         return Color3.fromRGB(235,80,80)
@@ -980,51 +804,42 @@ function ESP.Update()
             if State.esp_box then
                 if State.esp_corner then
                     for _, q in ipairs({{minX,minY,1,1},{maxX,minY,-1,1},{minX,maxY,1,-1},{maxX,maxY,-1,-1}}) do
-                        local a = Alloc.Get("Line")
-                        a:set({ From = Vector2.new(q[1],q[2]), To = Vector2.new(q[1]+13*q[3],q[2]),
-                                Color = c, Thickness = State.esp_thick, Visible = true })
-                        local b = Alloc.Get("Line")
-                        b:set({ From = Vector2.new(q[1],q[2]), To = Vector2.new(q[1],q[2]+13*q[4]),
-                                Color = c, Thickness = State.esp_thick, Visible = true })
+                        Alloc.Get("Line"):set({ From = Vector2.new(q[1],q[2]), To = Vector2.new(q[1]+13*q[3],q[2]),
+                            Color = c, Thickness = State.esp_thick, Visible = true })
+                        Alloc.Get("Line"):set({ From = Vector2.new(q[1],q[2]), To = Vector2.new(q[1],q[2]+13*q[4]),
+                            Color = c, Thickness = State.esp_thick, Visible = true })
                     end
                 else
-                    local o = Alloc.Get("Square")
-                    o:set({ Position = Vector2.new(minX,minY), Size = Vector2.new(w,h), Color = c,
-                            Thickness = State.esp_thick, Filled = false, Visible = true })
+                    Alloc.Get("Square"):set({ Position = Vector2.new(minX,minY), Size = Vector2.new(w,h),
+                        Color = c, Thickness = State.esp_thick, Filled = false, Visible = true })
                 end
             end
             if State.esp_hp then
                 local f = M.clamp(e.hum.Health / math.max(e.hum.MaxHealth,1), 0, 1)
                 if State.esp_hpbg then
-                    local o = Alloc.Get("Square")
-                    o:set({ Position = Vector2.new(minX-5,minY), Size = Vector2.new(3,h),
-                            Color = Color3.new(0,0,0), Filled = true, Transparency = 0.45, Visible = true })
+                    Alloc.Get("Square"):set({ Position = Vector2.new(minX-5,minY), Size = Vector2.new(3,h),
+                        Color = Color3.new(0,0,0), Filled = true, Transparency = 0.45, Visible = true })
                 end
-                local o = Alloc.Get("Square")
-                o:set({ Position = Vector2.new(minX-5, maxY-h*f), Size = Vector2.new(3, h*f),
-                        Color = Color3.fromRGB(255, math.floor(255*(1-f)), 0), Filled = true, Visible = true })
+                Alloc.Get("Square"):set({ Position = Vector2.new(minX-5, maxY-h*f), Size = Vector2.new(3, h*f),
+                    Color = Color3.fromRGB(255, math.floor(255*(1-f)), 0), Filled = true, Visible = true })
             end
             if State.esp_name then
-                local o = Alloc.Get("Text")
-                o:set({ Text = e.name, Position = Vector2.new((minX+maxX)/2, minY-13), Color = c,
-                        Size = 14, Center = true, Outline = true, Visible = true })
+                Alloc.Get("Text"):set({ Text = e.name, Position = Vector2.new((minX+maxX)/2, minY-13),
+                    Color = c, Size = 14, Center = true, Outline = true, Visible = true })
             end
             if State.esp_dist then
-                local o = Alloc.Get("Text")
-                o:set({ Text = M.round(e.dist,0).."m", Position = Vector2.new((minX+maxX)/2, maxY+13),
-                        Color = Color3.new(1,1,1), Size = 12, Center = true, Outline = true, Visible = true })
+                Alloc.Get("Text"):set({ Text = M.round(e.dist,0).."m", Position = Vector2.new((minX+maxX)/2, maxY+13),
+                    Color = Color3.new(1,1,1), Size = 12, Center = true, Outline = true, Visible = true })
             end
             if State.esp_tracer then
-                local o = Alloc.Get("Line")
-                o:set({ From = from, To = Vector2.new((minX+maxX)/2, maxY), Color = c, Thickness = 1, Visible = true })
+                Alloc.Get("Line"):set({ From = from, To = Vector2.new((minX+maxX)/2, maxY), Color = c, Thickness = 1, Visible = true })
             end
         elseif State.esp_offs then
             local sp = Cam:WorldToViewportPoint(e.root.Position)
             local v = Vector2.new(sp.X, sp.Y) - vp/2
             if v.Magnitude < 1 then v = Vector2.new(0,1) end
-            local o = Alloc.Get("Text")
-            o:set({ Text = "▲", Position = vp/2 + v.Unit*(math.min(vp.X,vp.Y)/2 - 24), Color = c,
-                    Size = 16, Center = true, Outline = true, Visible = true })
+            Alloc.Get("Text"):set({ Text = "▲", Position = vp/2 + v.Unit*(math.min(vp.X,vp.Y)/2 - 24),
+                Color = c, Size = 16, Center = true, Outline = true, Visible = true })
         end
     end
 end
@@ -1077,7 +892,7 @@ function Aim.Update()
     local t = Aim.Closest()
     if t ~= Aim.t then
         Aim.t = t
-        Aim.react = State.aim_human and M.delay(State.aim_react, 25) or 0
+        Aim.react = State.aim_human and M.hdelay(State.aim_react, 25) or 0
         Aim.lastSwitch = os.clock()
     end
     if not Aim.t then Aim.des = nil return end
@@ -1110,21 +925,14 @@ end
 
 function Aim.DrawFOV()
     if not (State.aim_fovdraw and (State.aim_on or State.aim_trig)) then return end
-    local o = Alloc.Get("Circle")
-    o:set({ Position = Vector2.new(UIS:GetMouseLocation().X, UIS:GetMouseLocation().Y),
-            Radius = State.aim_fov, Color = State.aim_fovcol, Thickness = 1, Filled = false,
-            NumSides = 90, Visible = true })
+    Alloc.Get("Circle"):set({ Position = Vector2.new(UIS:GetMouseLocation().X, UIS:GetMouseLocation().Y),
+        Radius = State.aim_fov, Color = State.aim_fovcol, Thickness = 1, Filled = false,
+        NumSides = 90, Visible = true })
 end
 
 --================================================================== MOVE =========
 local Move = {}; H.Modules.Move = Move
-Move.fly = false
-Move.noclipOn = false
-Move.safe = nil
-Move.lastJump = 0
-Move.vert = 0
-Move.ownerWas = nil
-
+Move.fly = false; Move.noclipOn = false; Move.safe = nil; Move.lastJump = 0; Move.vert = 0; Move.ownerWas = nil
 local flyBV, flyBG
 
 function Move.TakeOwner()
@@ -1136,14 +944,12 @@ function Move.TakeOwner()
         root:SetNetworkOwner(nil)
     end)
 end
-
 function Move.GiveOwner()
     if Move.ownerWas == nil then return end
     local _,_,root = char()
     if root then pcall(function() root:SetNetworkOwner(Move.ownerWas) end) end
     Move.ownerWas = nil
 end
-
 function Move.SetFly(on)
     local c, hum, root = char()
     if not c then return end
@@ -1152,14 +958,9 @@ function Move.SetFly(on)
         Move.TakeOwner()
         hum.PlatformStand = true
         flyBV = Instance.new("BodyVelocity")
-        flyBV.MaxForce = Vector3.new(1e9,1e9,1e9)
-        flyBV.Velocity = Vector3.zero
-        flyBV.Parent = root
+        flyBV.MaxForce = Vector3.new(1e9,1e9,1e9); flyBV.Velocity = Vector3.zero; flyBV.Parent = root
         flyBG = Instance.new("BodyGyro")
-        flyBG.MaxTorque = Vector3.new(1e9,1e9,1e9)
-        flyBG.P = 1e5
-        flyBG.CFrame = Cam.CFrame
-        flyBG.Parent = root
+        flyBG.MaxTorque = Vector3.new(1e9,1e9,1e9); flyBG.P = 1e5; flyBG.CFrame = Cam.CFrame; flyBG.Parent = root
     else
         if flyBV then flyBV:Destroy(); flyBV = nil end
         if flyBG then flyBG:Destroy(); flyBG = nil end
@@ -1167,7 +968,6 @@ function Move.SetFly(on)
         Move.GiveOwner()
     end
 end
-
 function Move.SetNoclip(on)
     local c = LP.Character
     if not c then return end
@@ -1178,14 +978,12 @@ function Move.SetNoclip(on)
                 if p.__hc == nil then p.__hc = p.CanCollide end
                 p.CanCollide = false
             elseif p.__hc ~= nil then
-                p.CanCollide = p.__hc
-                p.__hc = nil
+                p.CanCollide = p.__hc; p.__hc = nil
             end
         end
     end
     if on then Move.TakeOwner() else Move.GiveOwner() end
 end
-
 function Move.SmoothTP(pos)
     local _,_,root = char()
     if not root then return end
@@ -1203,27 +1001,18 @@ end
 --================================================================== WORLD =========
 local World = {}; H.Modules.World = World
 World.saved = nil
-
 function World.Apply(on)
     if on then
         if not World.saved then
-            World.saved = {
-                B = Lighting.Brightness, C = Lighting.ClockTime, F = Lighting.FogEnd,
-                G = Lighting.GlobalShadows, E = Lighting.EnvironmentDiffuseScale,
-                ES = Lighting.EnvironmentSpecularScale,
-            }
+            World.saved = { B = Lighting.Brightness, C = Lighting.ClockTime, F = Lighting.FogEnd,
+                G = Lighting.GlobalShadows, E = Lighting.EnvironmentDiffuseScale, ES = Lighting.EnvironmentSpecularScale }
         end
-        Lighting.Brightness = 2
-        Lighting.ClockTime = 14
-        Lighting.FogEnd = 100000
+        Lighting.Brightness = 2; Lighting.ClockTime = 14; Lighting.FogEnd = 100000
         Lighting.GlobalShadows = false
-        Lighting.EnvironmentDiffuseScale = 0
-        Lighting.EnvironmentSpecularScale = 0
+        Lighting.EnvironmentDiffuseScale = 0; Lighting.EnvironmentSpecularScale = 0
     elseif World.saved then
-        Lighting.Brightness = World.saved.B
-        Lighting.ClockTime  = World.saved.C
-        Lighting.FogEnd     = World.saved.F
-        Lighting.GlobalShadows = World.saved.G
+        Lighting.Brightness = World.saved.B; Lighting.ClockTime = World.saved.C
+        Lighting.FogEnd = World.saved.F; Lighting.GlobalShadows = World.saved.G
         Lighting.EnvironmentDiffuseScale = World.saved.E
         Lighting.EnvironmentSpecularScale = World.saved.ES
         World.saved = nil
@@ -1232,10 +1021,7 @@ end
 
 --================================================================== COMBAT ========
 local Combat = {}; H.Modules.Combat = Combat
-Combat.lastAtk = 0
-Combat.cache = nil
-
--- Лениво и один раз: не реплоадим все модули каждый раз
+Combat.lastAtk = 0; Combat.cache = nil
 function Combat.Scan()
     if Combat.cache then return Combat.cache end
     Combat.cache = {}
@@ -1252,7 +1038,7 @@ function Combat.Scan()
                         if type(v) == "function" then
                             local s = string.lower(tostring(k))
                             if s:find("attack") or s:find("swing") or s:find("hit") or s:find("damage") then
-                                table.insert(Combat.cache, { name = k, fn = v, owner = d })
+                                table.insert(Combat.cache, { name = k, fn = v })
                             end
                         end
                     end
@@ -1262,13 +1048,9 @@ function Combat.Scan()
     end)
     return Combat.cache
 end
-
 function Combat.Attack(e)
     local dir = e and (e.root.Position - Cam.CFrame.Position) or Cam.CFrame.LookVector
-    for _, f in ipairs(Combat.Scan()) do
-        pcall(f.fn, dir)
-    end
-    -- фолбэк: эмуляция клика (это сигнал ввода, не метатаблица — не палится)
+    for _, f in ipairs(Combat.Scan()) do pcall(f.fn, dir) end
     pcall(function()
         local x, y = UIS:GetMouseLocation().X, UIS:GetMouseLocation().Y
         VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
@@ -1278,53 +1060,191 @@ function Combat.Attack(e)
     end)
 end
 
+--================================================================== ANTIBAN =======
+local AB = {}; H.Modules.AntiBan = AB
+AB.lastChat = 0; AB.lastMove = 0; AB.lastJump = 0; AB.injecting = false
+AB.PHRASES = { "go next","gg","nice","ok","wait","one more","lag?","brb","re","again",
+               "hmm","oops","close","no way","let's go","yo","what","wp" }
+
+local chatChecked = false
+local chatChannel = nil
+local legacyEvent = nil
+
+local function findChat()
+    chatChannel = nil; legacyEvent = nil
+    pcall(function()
+        local rs = game:GetService("ReplicatedStorage")
+        local ev = rs:FindFirstChild("DefaultChatSystemChatEvents")
+        if ev then legacyEvent = ev:FindFirstChild("SayMessageRequest") end
+    end)
+    pcall(function()
+        local tcs = game:GetService("TextChatService")
+        if not tcs then return end
+        if tcs.ChatVersion ~= Enum.ChatVersion.TextChatService then return end
+        for _, ch in ipairs(tcs.TextChannels) do
+            local n = string.lower(ch.Name)
+            if n == "all" or n == "general" or string.find(n, "default") or string.find(n, "chat") then
+                chatChannel = ch; return
+            end
+        end
+        if #tcs.TextChannels > 0 then chatChannel = tcs.TextChannels[1] end
+    end)
+    chatChecked = true
+    H.BLog(("chat found: legacy=%s channel=%s"):format(
+        tostring(legacyEvent ~= nil), chatChannel and chatChannel.Name or "nil"))
+end
+
+local function say(text)
+    if not chatChecked then findChat() end
+    if not text then return end
+    pcall(function()
+        if legacyEvent then legacyEvent:FireServer(text, "All"); return end
+        if chatChannel then
+            if chatChannel.TextChatAsync then chatChannel:TextChatAsync(text)
+            elseif chatChannel.TextChannel then chatChannel.TextChannel:TextChat(text) end
+        end
+    end)
+    AB.lastChat = os.clock()
+    log("chat:", text)
+end
+H.Say = say
+
+local WALK = { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D }
+local function tapKey(key, hold)
+    AB.injecting = true
+    pcall(function() VIM:SendKeyEvent(true, key, false, game) end)
+    task.delay(hold or 0.12, function()
+        pcall(function() VIM:SendKeyEvent(false, key, false, game) end)
+    end)
+end
+
+function AB.IdleTick()
+    if not (State.ab_on and State.ab_idle) then return end
+    local c, hum = char()
+    if not c then return end
+    if not grounded() then return end
+    if hum.MoveDirection.Magnitude > 0.05 then return end
+    if os.clock() - AB.lastMove < State.ab_movgap then return end
+    AB.lastMove = os.clock()
+    tapKey(WALK[math.random(#WALK)], M.rand(0.10, 0.28))
+    task.delay(0.5, function() AB.injecting = false end)
+end
+
+function AB.JumpTick()
+    if not (State.ab_on and State.ab_idle) then return end
+    local c, hum = char()
+    if not c then return end
+    if not grounded() then return end
+    if hum.MoveDirection.Magnitude > 0.1 then return end
+    if os.clock() - AB.lastJump < math.max(State.ab_movgap * 4, 30) then return end
+    if math.random() > 0.3 then return end
+    AB.lastJump = os.clock()
+    tapKey(Enum.KeyCode.Space, M.rand(0.05, 0.12))
+    task.delay(0.4, function() AB.injecting = false end)
+end
+
+function AB.ChatTick()
+    if not (State.ab_on and State.ab_chat) then return end
+    if os.clock() - AB.lastChat < State.ab_chatgap then return end
+    say(AB.PHRASES[math.random(#AB.PHRASES)])
+end
+
 --================================================================== VISUALS =======
 local Vis = {}; H.Modules.Vis = Vis
 Vis.fps = 60; Vis.frames = 0; Vis.fpsT = 0
-
 function Vis.Watermark()
     if not State.show_fps then return end
-    local o = Alloc.Get("Text")
     local s = Susp.Score()
     local warn = (s >= State.ab_thresh)
-    o:set({
-        Text = ("HYPERION %s  •  %d fps  •  sus %d%s"):format(
-            H.Version, Vis.fps, s, warn and "  ⚠" or ""),
+    Alloc.Get("Text"):set({
+        Text = ("HYPERION %s • %d fps • sus %d%s"):format(H.Version, Vis.fps, s, warn and " ⚠" or ""),
         Position = Vector2.new(12, 14),
         Color = warn and Color3.fromRGB(255,90,90) or acc(),
         Size = 15, Visible = true,
     })
 end
 
-function Vis.Start()
-    H:loop("hypr_visuals", 0, Enum.RenderPriority.Last.Value + 2, function(dt)
-        Vis.frames += 1
-        if os.clock() - Vis.fpsT >= 1 then
-            Vis.fps = Vis.frames; Vis.frames = 0; Vis.fpsT = os.clock()
+--================================================================== BISECT =======
+local Bisect = { list = {}, running = false, idx = 0 }
+H.Bisect = Bisect
+
+local function addGroup(name, on, off)
+    table.insert(Bisect.list, { name = name, on = on, off = off })
+end
+
+addGroup("ESP",        function() H.Set("esp_on", true) end,               function() H.Set("esp_on", false) end)
+addGroup("AIM",        function() H.Set("aim_on", true) end,               function() H.Set("aim_on", false) end)
+addGroup("TRIGGER",    function() H.Set("aim_trig", true) end,             function() H.Set("aim_trig", false) end)
+addGroup("SPEED blend",function() H.Set("mv_mode","Blend"); H.Set("mv_speed",2) end,
+                                                                    function() H.Set("mv_speed",1) end)
+addGroup("SPEED walks",function() H.Set("mv_mode","WalkSpeed"); H.Set("mv_speed",2) end,
+                                                                    function() H.Set("mv_speed",1); H.Set("mv_mode","Blend") end)
+addGroup("JUMPPOWER",  function() H.Set("mv_jump",70) end,                 function() H.Set("mv_jump",0) end)
+addGroup("HITBOX",     function() H.Set("cb_hit", true) end,               function() H.Set("cb_hit", false) end)
+addGroup("AIR CTRL",   function() H.Set("mv_air", true) end,               function() H.Set("mv_air", false) end)
+addGroup("INFINITE JMP",function() H.Set("mv_infjump", true) end,          function() H.Set("mv_infjump", false) end)
+addGroup("NOCOLLIDE",  function() H.Set("mv_noclip", true) end,            function() H.Set("mv_noclip", false) end)
+addGroup("FLY",        function() H.Set("mv_fly", true) end,               function() H.Set("mv_fly", false) end)
+addGroup("OWNER",      function() H.Set("mv_owner", true); H.Set("mv_fly", true) end,
+                                                                    function() H.Set("mv_fly", false) end)
+addGroup("ANTIVOID",   function() H.Set("mv_antivoid", true) end,          function() H.Set("mv_antivoid", false) end)
+addGroup("FULLBRIGHT", function() H.Set("w_fullbright", true) end,         function() H.Set("w_fullbright", false) end)
+addGroup("AUTOATTACK", function() H.Set("cb_atk", true) end,               function() H.Set("cb_atk", false) end)
+addGroup("AB CHAT",    function() H.Set("ab_on", true); H.Set("ab_chat", true); H.Set("ab_idle", false) end,
+                                                                    function() H.Set("ab_chat", false) end)
+addGroup("AB IDLE",    function() H.Set("ab_on", true); H.Set("ab_chat", false); H.Set("ab_idle", true) end,
+                                                                    function() H.Set("ab_idle", false) end)
+
+function Bisect.AllOff()
+    Bisect.running = false
+    for _, g in ipairs(Bisect.list) do pcall(g.off) end
+    Susp.Clear()
+    H.BLog("--- ALL OFF ---")
+    Notify.Send("Bisect", "всё выключено")
+end
+
+function Bisect.Enable(name)
+    for _, g in ipairs(Bisect.list) do
+        if g.name == name then
+            pcall(g.on)
+            H.BLog("ON: " .. name)
+            Notify.Send("Bisect", "включено: " .. name, 1.5)
+            return true
         end
-        Susp.Tick(dt)
-        ESP.Update()
-        Aim.DrawFOV()
-        Vis.Watermark()
-        Alloc.Flush()
+    end
+    return false
+end
+
+function Bisect.Start()
+    Bisect.running = true
+    Bisect.idx = 0
+    Bisect.AllOff()
+    H.BLog("=== AUTO TEST START ===")
+    task.spawn(function()
+        while Bisect.running and H.Ready do
+            Bisect.idx += 1
+            local g = Bisect.list[Bisect.idx]
+            if not g then
+                Bisect.running = false
+                H.BLog("=== ALL GROUPS TESTED ===")
+                break
+            end
+            pcall(g.on)
+            H.BLog(("ON #%d %s (ждём %d сек)"):format(Bisect.idx, g.name, State.bs_every))
+            Notify.Send("Автотест", ("#%d  %s"):format(Bisect.idx, g.name), State.bs_every)
+            task.wait(State.bs_every)
+        end
     end)
 end
 
---================================================================== START LOOPS ===
+--================================================================== LOOPS =========
 function H.Start()
-    -- AIM (запись CFrame после обновления движком, без хуков)
-    H:loop("hypr_aim", 0, Enum.RenderPriority.Camera.Value + 1, function()
-        Aim.Update()
-    end)
-    H:loop("hypr_aimwrite", 0, Enum.RenderPriority.Camera.Value + 2, function()
-        Aim.Write()
-    end)
+    H:loop("hypr_aim", 0, Enum.RenderPriority.Camera.Value + 1, function() Aim.Update() end)
+    H:loop("hypr_aimwrite", 0, Enum.RenderPriority.Camera.Value + 2, function() Aim.Write() end)
 
-    -- TRIGGER
     H:loop("hypr_trig", 0.016, Enum.RenderPriority.Camera.Value, function()
         if not State.aim_trig then return end
-        local gap = M.rand(State.aim_trig_delay, State.aim_trig_delay + 40)/1000
-        if os.clock() - Aim.lastFire < gap then return end
+        if os.clock() - Aim.lastFire < M.rand(State.aim_trig_delay, State.aim_trig_delay + 40)/1000 then return end
         local m = Vector2.new(UIS:GetMouseLocation().X, UIS:GetMouseLocation().Y)
         for _, e in ipairs(ESP.List()) do
             if not blocked(e) then
@@ -1344,11 +1264,9 @@ function H.Start()
         end
     end)
 
-    -- MOVE
     H:loop("hypr_move", 0, Enum.RenderPriority.Character.Value + 1, function(dt)
         local c, hum, root = char()
         if not (c and hum) then return end
-
         local base = Preserve.base.WalkSpeed or 16
         local mult = State.mv_speed
 
@@ -1356,28 +1274,25 @@ function H.Start()
             if State.mv_mode == "WalkSpeed" then
                 local want = base * mult
                 if math.abs(hum.WalkSpeed - want) > 0.01 then
-                    hum.WalkSpeed = want
-                    wr("WalkSpeed", want)
+                    hum.WalkSpeed = want; wr("WalkSpeed", want)
                 end
             else
-                -- Blend: проперть НЕ трогаем, только velocity
                 if hum.MoveDirection.Magnitude > 0 then
                     local des = hum.MoveDirection * (base * mult)
                     local cur = root.AssemblyLinearVelocity
-                    local tg  = Vector3.new(des.X, cur.Y, des.Z)
-                    root.AssemblyLinearVelocity = cur:Lerp(tg, M.clamp(dt*State.mv_accel, 0, 1))
+                    root.AssemblyLinearVelocity = cur:Lerp(Vector3.new(des.X, cur.Y, des.Z),
+                        M.clamp(dt*State.mv_accel, 0, 1))
                 end
             end
         elseif State.mv_mode == "WalkSpeed" and Preserve.base.WalkSpeed then
             if math.abs(hum.WalkSpeed - Preserve.base.WalkSpeed) > 0.01 then
-                hum.WalkSpeed = Preserve.base.WalkSpeed
-                wr("WalkSpeed", Preserve.base.WalkSpeed)
+                hum.WalkSpeed = Preserve.base.WalkSpeed; wr("WalkSpeed", Preserve.base.WalkSpeed)
             end
         end
 
         if State.mv_air and hum.MoveDirection.Magnitude > 0 and not grounded() then
             local v = root.AssemblyLinearVelocity
-            root.AssemblyLinearVelocity = Vector3.new(v.X, v.Y, v.Z * 0.995)  -- мягко, не 0.985
+            root.AssemblyLinearVelocity = Vector3.new(v.X, v.Y, v.Z * 0.995)
         end
 
         if State.mv_infjump and not grounded()
@@ -1390,6 +1305,7 @@ function H.Start()
 
     H:conn(UIS.JumpRequest, function()
         if not State.mv_infjump then return end
+        if AB.injecting then return end
         local _, hum = char()
         if hum and not grounded() and os.clock() - Move.lastJump > 0.12 then
             Move.lastJump = os.clock()
@@ -1397,40 +1313,29 @@ function H.Start()
         end
     end)
 
-    -- FLY
     H:loop("hypr_fly", 0, Enum.RenderPriority.Character.Value + 2, function()
         if not Move.fly then return end
-        local c, hum, root = char()
+        local c, hum = char()
         if not c then Move.SetFly(false) return end
-        local dir = hum.MoveDirection
         local v = Move.vert
         if UIS:IsKeyDown(Enum.KeyCode.Space) then v = 1 end
         if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then v = -1 end
-        local mv = dir * State.mv_flyspd + Vector3.new(0, v * State.mv_flyspd, 0)
-        if mv.Magnitude > 0 then
-            mv *= (1 + (State.aim_human and M.noise(os.clock(), 0.7)*0.02 or 0))
-        end
+        local mv = hum.MoveDirection * State.mv_flyspd + Vector3.new(0, v * State.mv_flyspd, 0)
+        if mv.Magnitude > 0 then mv *= (1 + (State.aim_human and M.noise(os.clock(), 0.7)*0.02 or 0)) end
         if flyBV then flyBV.Velocity = mv end
         if flyBG then flyBG.CFrame = Cam.CFrame end
     end)
 
-    -- PRESERVE-циклы: единственные места, где мы вообще пишем проперти
     H:loop("hypr_preserve", 0.5, Enum.RenderPriority.Last.Value, function()
         if not Preserve.ready then return end
         Preserve.RestoreJump()
         Preserve.RestoreHead()
     end)
 
-    -- NOCLIP (по изменению состояния, а не каждый кадр)
-    H:conn(LP.CharacterAdded, function() end)
-    local lastClip = false
     H:loop("hypr_noclip", 0.15, Enum.RenderPriority.Last.Value + 1, function()
-        local want = State.mv_noclip
-        if Move.noclipOn ~= want then Move.SetNoclip(want) end
-        lastClip = want
+        if Move.noclipOn ~= State.mv_noclip then Move.SetNoclip(State.mv_noclip) end
     end)
 
-    -- ANTI VOID
     H:loop("hypr_void", 0.4, Enum.RenderPriority.Character.Value + 3, function()
         if not State.mv_antivoid then return end
         local _,_,root = char()
@@ -1442,7 +1347,6 @@ function H.Start()
         end
     end)
 
-    -- AUTO ATTACK
     H:loop("hypr_atk", 0.05, Enum.RenderPriority.Last.Value, function()
         if not State.cb_atk then return end
         if os.clock() - Combat.lastAtk < State.cb_delay/1000 then return end
@@ -1457,27 +1361,77 @@ function H.Start()
         end
     end)
 
-    -- WORLD
+    H:loop("hypr_ab", 1, Enum.RenderPriority.Last.Value + 6, function()
+        if not State.ab_on then return end
+        AB.ChatTick(); AB.IdleTick(); AB.JumpTick()
+    end)
+
+    H:loop("hypr_vis", 0, Enum.RenderPriority.Last.Value + 2, function(dt)
+        Vis.frames += 1
+        if os.clock() - Vis.fpsT >= 1 then
+            Vis.fps = Vis.frames; Vis.frames = 0; Vis.fpsT = os.clock()
+        end
+        Susp.Tick(dt)
+        ESP.Update()
+        Aim.DrawFOV()
+        Vis.Watermark()
+        Alloc.Flush()
+    end)
+
+    H:loop("hypr_pad", 0.3, Enum.RenderPriority.Last.Value + 5, function()
+        if not (mobPad and mobPad.Parent) then return end
+        mobPad.Visible = H.Mobile and State.mob_btn and State.mv_fly
+    end)
+
     H:Bind("w_fullbright", function(v) World.Apply(v) end)
     H:Bind("w_fog", function(v)
-        if v then Lighting.FogEnd = 300
-        elseif World.saved then Lighting.FogEnd = World.saved.F end
+        if v then Lighting.FogEnd = 300 elseif World.saved then Lighting.FogEnd = World.saved.F end
     end)
     H:Bind("mv_fly", function(v) Move.SetFly(v) end)
-
-    AB.Start()
-    Vis.Start()
 end
 
---================================================================== MENU ==========
+--================================================================== PANIC =========
+function H.Panic()
+    Bisect.running = false
+    for k, v in pairs(Defaults) do State[k] = v end
+    for k, r in pairs(WReg) do
+        if r.widget and r.widget.render then pcall(r.widget.render, State[k]) end
+    end
+    if Move.fly then Move.SetFly(false) end
+    if Move.noclipOn then Move.SetNoclip(false) end
+    Move.GiveOwner()
+    World.Apply(false)
+    Susp.Clear()
+    H.Reset()
+    H.BLog("--- PANIC: all defaults ---")
+    Notify.Send("Panic", "всё сброшено")
+end
+
+--================================================================== RESPAWN =======
+H:conn(LP.CharacterAdded, function(c)
+    Preserve.ready = false
+    local hum = c:WaitForChild("Humanoid", 10)
+    Preserve.CaptureHum(hum)
+    Preserve.CaptureHead(c)
+    task.spawn(function()
+        task.wait(0.5)
+        local mv = H.Modules.Move
+        mv.safe = nil
+        if mv.fly then
+            mv.SetFly(false); task.wait(0.1); mv.SetFly(true)
+        elseif State.mv_noclip then
+            mv.SetNoclip(true)
+        end
+    end)
+end)
+
+--================================================================== MENU =========
 local gui, win, side, content, tabs, pages, selectTab
 local tabOrder = 0
 
 local function winSize()
     local v = Cam.ViewportSize
-    if H.Mobile then
-        return UDim2.fromOffset(math.floor(v.X*0.94), math.floor(v.Y*0.78))
-    end
+    if H.Mobile then return UDim2.fromOffset(math.floor(v.X*0.94), math.floor(v.Y*0.78)) end
     return UDim2.fromOffset(560, 410)
 end
 
@@ -1492,8 +1446,7 @@ local function newPage(parent)
 end
 function Page:next() self.n += 1 return self.n end
 
-local API = {}
-H.API = API
+local API = {}; H.API = API
 
 function API.Tab(name)
     tabOrder += 1
@@ -1507,7 +1460,6 @@ function API.Tab(name)
     H:conn(btn.InputBegan, function() selectTab(#tabs) end)
     return page
 end
-
 function API.Header(page, name)
     local f = mk("Frame", { BackgroundColor3 = TH.bg2, Size = UDim2.new(1,0,0,ROW-2),
         BorderSizePixel = 0, LayoutOrder = page:next() }, page.frame)
@@ -1517,20 +1469,16 @@ function API.Header(page, name)
         TextColor3 = acc(), Text = name }, f)
     return f
 end
+local function reg(k,w) WReg[k] = WReg[k] or {}; WReg[k].widget = w end
 
-local function reg(key, widget)
-    WReg[key] = WReg[key] or {}
-    WReg[key].widget = widget
-end
-
-function API.Toggle(page, key, label) local w = wToggle(page.frame, key, label, page:next()); reg(key,w); return w end
-function API.Slider(page, key, label, mn, mx, dec) local w = wSlider(page.frame, key, label, mn, mx, dec or 0, page:next()); reg(key,w); return w end
-function API.Drop(page, key, label, opts) local w = wDrop(page.frame, key, label, opts, page:next()); reg(key,w); return w end
-function API.Key(page, key, label) local w = wKey(page.frame, key, label, page:next()); reg(key,w); return w end
-function API.Input(page, key, label) local w = wInput(page.frame, key, label, page:next()); reg(key,w); return w end
-function API.Color(page, key, label) local w = wColor(page.frame, key, label, page:next()); reg(key,w); return w end
-function API.Button(page, label, fn) return wButton(page.frame, label, page:next(), fn) end
-function API.Text(page, str) return wText(page.frame, str, page:next()) end
+function API.Toggle(p,k,l) local w = wToggle(p.frame,k,l,p:next()); reg(k,w); return w end
+function API.Slider(p,k,l,mn,mx,d) local w = wSlider(p.frame,k,l,mn,mx,d or 0,p:next()); reg(k,w); return w end
+function API.Drop(p,k,l,o) local w = wDrop(p.frame,k,l,o,p:next()); reg(k,w); return w end
+function API.Key(p,k,l) local w = wKey(p.frame,k,l,p:next()); reg(k,w); return w end
+function API.Input(p,k,l) local w = wInput(p.frame,k,l,p:next()); reg(k,w); return w end
+function API.Color(p,k,l) local w = wColor(p.frame,k,l,p:next()); reg(k,w); return w end
+function API.Button(p,l,fn) return wButton(p.frame,l,p:next(),fn) end
+function API.Text(p,s) return wText(p.frame,s,p:next()) end
 
 local function buildWindow()
     gui = rootGui("Main")
@@ -1540,20 +1488,15 @@ local function buildWindow()
 
     local head = mk("Frame", { Size = UDim2.new(1,0,0,36), BackgroundColor3 = TH.bg2, BorderSizePixel = 0 }, win)
     cor(head,8)
-    mk("Frame", { Size = UDim2.new(0,10,0,26), Position = UDim2.new(0,0,1,0),
-        BackgroundColor3 = TH.bg2, BorderSizePixel = 0 }, head)
-    mk("TextLabel", { BackgroundTransparency = 1, Position = UDim2.new(0,12,0,0), Size = UDim2.new(0,180,1,0),
+    mk("TextLabel", { BackgroundTransparency = 1, Position = UDim2.new(0,12,0,0), Size = UDim2.new(0,200,1,0),
         Font = Enum.Font.GothamBlack, TextSize = H.Mobile and 16 or 15, TextXAlignment = Enum.TextXAlignment.Left,
-        TextColor3 = TH.tx, Text = "HYPERION" }, head)
-    mk("TextLabel", { BackgroundTransparency = 1, Position = UDim2.new(0,92,0,0), Size = UDim2.new(1,-160,1,0),
-        Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
-        TextColor3 = TH.sub, Text = "silent mobile" }, head)
+        TextColor3 = TH.tx, Text = "HYPERION diag" }, head)
     local close = mk("TextButton", { AnchorPoint = Vector2.new(1,0.5), Position = UDim2.new(1,-8,0.5,0),
         Size = UDim2.fromOffset(24,24), BackgroundColor3 = TH.bg3, BorderSizePixel = 0, Text = "✕",
         Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = TH.sub, AutoButtonColor = false }, head)
     cor(close,4)
 
-    local sideW = H.Mobile and 96 or 110
+    local sideW = H.Mobile and 96 or 112
     side = mk("Frame", { Position = UDim2.new(0,0,0,36), Size = UDim2.new(0, sideW, 1,-36),
         BackgroundColor3 = TH.bg2, BorderSizePixel = 0 }, win)
     pd(side, 8,8,8,8)
@@ -1590,11 +1533,9 @@ local function buildWindow()
     H:conn(UIS.InputEnded, function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
     end)
-
     H:conn(Cam:GetPropertyChangedSignal("ViewportSize"), function()
         if win and win.Parent then win.Size = winSize() end
     end)
-
     selectTab(1)
 end
 
@@ -1607,27 +1548,21 @@ local function uiSize()
     if s.X <= 0 or s.Y <= 0 then return Cam.ViewportSize end
     return s
 end
-
 local function clampPos(x,y)
-    local s = uiSize()
-    local sz = mob.AbsoluteSize
-    return M.clamp(x, 6, math.max(6, s.X - sz.X - 6)),
-           M.clamp(y, 6, math.max(6, s.Y - sz.Y - 6))
+    local s = uiSize(); local sz = mob.AbsoluteSize
+    return M.clamp(x, 6, math.max(6, s.X - sz.X - 6)), M.clamp(y, 6, math.max(6, s.Y - sz.Y - 6))
 end
 
 local function buildMobile()
     local vs = uiSize()
     local size = State.mob_size
-
     mob = mk("TextButton", { Name = "Btn", Active = true, AutoButtonColor = false,
-        Size = UDim2.fromOffset(size, size),
-        Position = UDim2.fromOffset(vs.X - size - 16, vs.Y*0.40),
+        Size = UDim2.fromOffset(size, size), Position = UDim2.fromOffset(vs.X - size - 16, vs.Y*0.40),
         BackgroundColor3 = TH.bg2, BorderSizePixel = 0, Text = "", ZIndex = 999 }, gui)
     cor(mob, 999)
     local ring = stk(mob, acc(), 1.5)
     local ic = mk("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1,0,1,0),
-        Font = Enum.Font.GothamBlack, TextSize = size*0.42, Text = "☰",
-        TextColor3 = TH.tx, ZIndex = 1000 }, mob)
+        Font = Enum.Font.GothamBlack, TextSize = size*0.42, Text = "☰", TextColor3 = TH.tx, ZIndex = 1000 }, mob)
 
     mobPad = mk("Frame", { Visible = false, AnchorPoint = Vector2.new(1,1),
         Position = UDim2.new(1,-10,1,-10), Size = UDim2.fromOffset(52,112),
@@ -1645,35 +1580,29 @@ local function buildMobile()
         H:conn(b.InputEnded, function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then cb(0) end
         end)
-        return b
     end
     padBtn("▲", 6,  function(v) Move.vert = v end)
     padBtn("▼", 58, function(v) Move.vert = -v end)
 
     H:conn(mob.InputBegan, function(i)
-        if i.UserInputType ~= Enum.UserInputType.MouseButton1
-        and i.UserInputType ~= Enum.UserInputType.Touch then return end
+        if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
         mDrag = true; mMoved = false; mInp = i.Position; mPos = mob.Position
         mob.BackgroundColor3 = TH.bg3
     end)
     H:conn(UIS.InputChanged, function(i)
         if not mDrag then return end
-        if i.UserInputType ~= Enum.UserInputType.MouseMovement
-        and i.UserInputType ~= Enum.UserInputType.Touch then return end
+        if i.UserInputType ~= Enum.UserInputType.MouseMovement and i.UserInputType ~= Enum.UserInputType.Touch then return end
         local d = i.Position - mInp
         if d.Magnitude > 7 then mMoved = true end
         local cx, cy = clampPos(mPos.X.Offset + d.X, mPos.Y.Offset + d.Y)
         mob.Position = UDim2.fromOffset(cx, cy)
     end)
     H:conn(UIS.InputEnded, function(i)
-        if i.UserInputType ~= Enum.UserInputType.MouseButton1
-        and i.UserInputType ~= Enum.UserInputType.Touch then return end
+        if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
         if not mDrag then return end
-        mDrag = false
-        mob.BackgroundColor3 = TH.bg2
+        mDrag = false; mob.BackgroundColor3 = TH.bg2
         if not mMoved then
             win.Visible = not win.Visible
-            Notify.Send("HYPERION", win.Visible and "меню открыто" or "меню закрыто", 1.1)
         end
     end)
 
@@ -1687,190 +1616,180 @@ local function buildMobile()
         mob.BackgroundTransparency = 1 - v
         if ic then ic.TextTransparency = 1 - v end
     end)
-    H:Bind("ui_accent", function(c)
-        if ring and ring.Parent then ring.Color = c end
-    end)
+    H:Bind("ui_accent", function(c) if ring and ring.Parent then ring.Color = c end end)
     H:Bind("mob_btn", function(v)
         if not (mob and mob.Parent) then return end
         mob.Visible = v
         if not v then mobPad.Visible = false end
-    end)
-
-    H:loop("hypr_pad", 0.25, Enum.RenderPriority.Last.Value + 5, function()
-        if not (mobPad and mobPad.Parent) then return end
-        mobPad.Visible = H.Mobile and State.mob_btn and State.mv_fly
     end)
 end
 
 --================================================================== HOTKEYS =======
 H:conn(UIS.InputBegan, function(i, gp)
     if gp then return end
-    local function hit(key)
-        local k = State[key]
-        return k ~= nil and (i.KeyCode == k or i.UserInputType == k)
+    if AB.injecting then return end
+    local function hit(k)
+        local v = State[k]
+        return v ~= nil and (i.KeyCode == v or i.UserInputType == v)
     end
-    if hit("menu_key") then
-        win.Visible = not win.Visible
-    end
-    if hit("key_fly") then
-        H.Set("mv_fly", not State.mv_fly)
-        Notify.Send("Fly", State.mv_fly and "вкл" or "выкл", 1.2)
-    end
-    if hit("key_noclip") then
-        H.Set("mv_noclip", not State.mv_noclip)
-        Notify.Send("Noclip", State.mv_noclip and "вкл" or "выкл", 1.2)
-    end
-    if hit("key_aim") then
-        H.Set("aim_on", not State.aim_on)
-        Notify.Send("Aim", State.aim_on and "вкл" or "выкл", 1.2)
-    end
+    if hit("menu_key") then win.Visible = not win.Visible end
+    if hit("key_fly")     then H.Set("mv_fly", not State.mv_fly) end
+    if hit("key_noclip")  then H.Set("mv_noclip", not State.mv_noclip) end
+    if hit("key_aim")     then H.Set("aim_on", not State.aim_on) end
+    if i.KeyCode == Enum.KeyCode.Backquote then H.Panic() end
 end)
 
 --================================================================== CONTENT =======
 local function buildContent()
+    -- BISECT (первая вкладка — она главная в diag-сборке)
+    local pb = API.Tab("Bisect")
+    API.Header(pb, "Поиск кика")
+    API.Text(pb, "Включай по одной группе и смотри, кикнет ли через 5-20 сек.")
+    API.Slider(pb, "bs_every", "Автотест: интервал (сек)", 5, 120, 0)
+    API.Button(pb, "Всё выключить", function() Bisect.AllOff() end)
+    API.Button(pb, "Автотест (по группам)", function() Bisect.Start() end)
+    API.Button(pb, "Остановить автотест", function() Bisect.running = false; Notify.Send("Bisect","остановлен") end)
+    API.Button(pb, "Прочитать лог", function()
+        local txt, e = H.BLogRead()
+        if not txt then Notify.Send("Bisect", e) return end
+        local lines = {}
+        for l in string.gmatch(txt, "[^\r\n]+") do table.insert(lines, l) end
+        -- покажем последние 6 строк
+        local s = ""
+        for i = math.max(1, #lines - 5), #lines do s = s .. lines[i] .. "  |  " end
+        Notify.Send("Bisect log", s, 8)
+        print("[BISect log]\n" .. txt)
+    end)
+    API.Button(pb, "Очистить лог", function()
+        pcall(function()
+            if H.Cap.FileIO and isfile(joinpath(BLog.path, BLog.file)) then
+                writefile(joinpath(BLog.path, BLog.file), "")
+            end
+        end)
+        Notify.Send("Bisect","лог очищен")
+    end)
+    API.Header(pb, "Группы")
+    for _, g in ipairs(Bisect.list) do
+        API.Button(pb, "→ " .. g.name, function() Bisect.Enable(g.name) end)
+    end
+
+    -- Combat
     local p1 = API.Tab("Combat")
     API.Header(p1, "Aimbot")
     API.Toggle(p1, "aim_on", "Включить aim")
     API.Toggle(p1, "aim_vis", "Проверка стен")
-    API.Toggle(p1, "aim_team", "Только враги")
     API.Toggle(p1, "aim_head", "Приоритет головы")
-    API.Toggle(p1, "aim_fp", "Работать в 1-м лице")
+    API.Toggle(p1, "aim_team", "Только враги")
     API.Slider(p1, "aim_fov", "FOV", 10, 600, 0)
     API.Toggle(p1, "aim_fovdraw", "Рисовать FOV")
-    API.Color (p1, "aim_fovcol", "Цвет FOV")
+    API.Color(p1, "aim_fovcol", "Цвет FOV")
     API.Slider(p1, "aim_smooth", "Smoothing", 0.01, 1, 2)
     API.Toggle(p1, "aim_falloff", "Затухание по FOV")
-
-    API.Header(p1, "Человеческость")
     API.Toggle(p1, "aim_human", "Humanize")
     API.Slider(p1, "aim_amp", "Шум", 0, 8, 1)
     API.Slider(p1, "aim_freq", "Частота", 0.05, 4, 2)
     API.Slider(p1, "aim_react", "Реакция (мс)", 0, 300, 0)
-
-    API.Header(p1, "Предсказание")
     API.Toggle(p1, "aim_pred", "Лаг-компенсация")
     API.Slider(p1, "aim_lead", "Lead", 0, 0.5, 2)
-    API.Toggle(p1, "aim_grav", "Гравитация")
-
-    API.Header(p1, "Trigger")
+    API.Header(p1, "Trigger / Attack")
     API.Toggle(p1, "aim_trig", "Triggerbot")
     API.Slider(p1, "aim_trig_delay", "Задержка (мс)", 0, 400, 0)
     API.Slider(p1, "aim_trig_fov", "FOV триггера", 0, 200, 0)
-
-    API.Header(p1, "Атака")
     API.Toggle(p1, "cb_atk", "Авто-атака")
     API.Slider(p1, "cb_range", "Радиус", 1, 200, 0)
     API.Slider(p1, "cb_delay", "Задержка (мс)", 0, 1000, 0)
-    API.Toggle(p1, "cb_hit", "Расширить хитбокс")
+    API.Toggle(p1, "cb_hit", "Хитбокс")
     API.Slider(p1, "cb_hitsize", "Размер головы", 0.5, 20, 1)
 
+    -- Visuals
     local p2 = API.Tab("Visuals")
-    API.Header(p2, "Основное")
+    API.Header(p2, "ESP")
     API.Toggle(p2, "esp_on", "Включить ESP")
     API.Toggle(p2, "esp_players", "Игроки")
-    API.Toggle(p2, "esp_npcs", "NPC / модели")
-    API.Input (p2, "esp_filter", "Фильтр NPC")
+    API.Toggle(p2, "esp_npcs", "NPC")
+    API.Input(p2, "esp_filter", "Фильтр NPC")
     API.Slider(p2, "esp_maxdist", "Дистанция", 50, 10000, 0)
-    API.Header(p2, "Элементы")
     API.Toggle(p2, "esp_box", "Бокс")
-    API.Toggle(p2, "esp_corner", "Углы вместо бокса")
+    API.Toggle(p2, "esp_corner", "Углы")
     API.Slider(p2, "esp_thick", "Толщина", 1, 4, 0)
     API.Toggle(p2, "esp_name", "Имя")
     API.Toggle(p2, "esp_dist", "Дистанция")
     API.Toggle(p2, "esp_hp", "HP-бар")
     API.Toggle(p2, "esp_hpbg", "Фон HP")
     API.Toggle(p2, "esp_tracer", "Трассер")
-    API.Drop  (p2, "esp_tr_org", "Откуда трассер", {"Bottom","Mouse","Center","Top"})
+    API.Drop(p2, "esp_tr_org", "Откуда", {"Bottom","Mouse","Center","Top"})
     API.Toggle(p2, "esp_offs", "Стрелка за экраном")
     API.Toggle(p2, "esp_team", "Цвет команды")
     API.Toggle(p2, "esp_rain", "Радуга")
 
+    -- Move
     local p3 = API.Tab("Move")
     API.Header(p3, "Скорость")
     API.Slider(p3, "mv_speed", "Множитель", 0.1, 8, 2)
-    API.Drop  (p3, "mv_mode", "Режим", {"Blend","WalkSpeed"})
+    API.Drop(p3, "mv_mode", "Режим", {"Blend","WalkSpeed"})
     API.Slider(p3, "mv_accel", "Ускорение", 1, 60, 0)
     API.Toggle(p3, "mv_air", "Контроль в воздухе")
-    API.Slider(p3, "mv_jump", "Jump power (0 = game)", 0, 300, 0)
+    API.Slider(p3, "mv_jump", "JumpPower (0 = game)", 0, 300, 0)
     API.Toggle(p3, "mv_infjump", "Бесконечный прыжок")
-
     API.Header(p3, "Полёт / Noclip")
     API.Toggle(p3, "mv_fly", "Fly")
     API.Slider(p3, "mv_flyspd", "Скорость полёта", 5, 600, 0)
-    API.Toggle(p3, "mv_owner", "Забрать network owner")
+    API.Toggle(p3, "mv_owner", "Network owner")
     API.Toggle(p3, "mv_noclip", "Noclip")
-
     API.Header(p3, "Утилиты")
     API.Toggle(p3, "mv_antivoid", "Anti-void")
     API.Slider(p3, "void_y", "Уровень пустоты", -1000, 0, 0)
     API.Slider(p3, "mv_tpstep", "Шаг телепорта", 4, 200, 0)
-    API.Button(p3, "Телепорт за камеру (60)", function()
+    API.Button(p3, "TP за камеру", function()
         local _,_,root = char()
         if root then Move.SmoothTP(root.Position + Cam.CFrame.LookVector*60) end
     end)
-    API.Button(p3, "Сбросить скорость", function()
-        H.Set("mv_speed", 1)
-        local _, hum = char()
-        if hum and Preserve.base.WalkSpeed then hum.WalkSpeed = Preserve.base.WalkSpeed end
-    end)
 
+    -- World / AntiBan / Settings
     local p4 = API.Tab("World")
-    API.Header(p4, "Окружение")
     API.Toggle(p4, "w_fullbright", "Fullbright")
     API.Toggle(p4, "w_fog", "Убрать туман")
 
     local p5 = API.Tab("AntiBan")
-    API.Header(p5, "Защита от кика")
-    API.Toggle(p5, "ab_on", "Включить анти-бан слой")
-    API.Toggle(p5, "ab_chat", "Сообщения в чат")
+    API.Toggle(p5, "ab_on", "Анти-бан слой")
+    API.Toggle(p5, "ab_chat", "Чат")
     API.Slider(p5, "ab_chatgap", "Интервал чата (сек)", 20, 600, 0)
-    API.Toggle(p5, "ab_idle", "Случайные движения")
+    API.Toggle(p5, "ab_idle", "Ивл-движение (вир. ввод)")
     API.Slider(p5, "ab_movgap", "Интервал движения (сек)", 10, 300, 0)
     API.Slider(p5, "ab_thresh", "Порог sus", 20, 500, 0)
-    API.Button(p5, "Сказать в чат сейчас", function() say("hello") end)
-    API.Button(p5, "Сбросить метрики", function()
-        Susp.data = { speed=0, teleport=0, prop=0, fire=0, fall=0 }
-        Notify.Send("AntiBan", "метрики сброшены")
-    end)
+    API.Button(p5, "Сказать в чат", function() say("hello") end)
+    API.Button(p5, "Сбросить sus", function() Susp.Clear() end)
 
     local p6 = API.Tab("Settings")
-    API.Header(p6, "Интерфейс")
-    API.Color (p6, "ui_accent", "Акцент")
-    API.Key   (p6, "menu_key", "Клавиша меню")
+    API.Color(p6, "ui_accent", "Акцент")
+    API.Key(p6, "menu_key", "Клавиша меню")
     API.Toggle(p6, "show_fps", "Водяной знак")
-    API.Toggle(p6, "debug_log", "Лог записей проперей")
+    API.Toggle(p6, "debug_log", "Лог в консоль")
     API.Header(p6, "Мобильная кнопка")
-    API.Toggle(p6, "mob_btn", "Показывать кнопку")
+    API.Toggle(p6, "mob_btn", "Показывать")
     API.Slider(p6, "mob_size", "Размер", 40, 100, 0)
     API.Slider(p6, "mob_opac", "Прозрачность", 0.1, 1, 2)
-    API.Header(p6, "Горячие клавиши")
+    API.Header(p6, "Хоткеи")
     API.Key(p6, "key_aim", "Aim")
     API.Key(p6, "key_fly", "Fly")
     API.Key(p6, "key_noclip", "Noclip")
     API.Header(p6, "Конфиг")
     API.Button(p6, "Сохранить", function()
-        local ok,e = CFG.Save("cfg")
-        Notify.Send("Config", ok and "сохранено" or tostring(e))
+        local ok,e = CFG.Save("cfg"); Notify.Send("Config", ok and "сохранено" or tostring(e))
     end)
     API.Button(p6, "Загрузить", function()
-        local ok,e = CFG.Load("cfg")
-        Notify.Send("Config", ok and "загружено" or tostring(e))
+        local ok,e = CFG.Load("cfg"); Notify.Send("Config", ok and "загружено" or tostring(e))
     end)
-    API.Button(p6, "Сбросить всё", function()
-        for k,v in pairs(Defaults) do H.Set(k, v) end
-        H.Reset()
-        Notify.Send("Config", "значения сброшены")
-    end)
+    API.Button(p6, "Паника (сброс)", function() H.Panic() end)
     API.Header(p6, "Инфо")
-    API.Text(p6, "Executor: "..H.Executor)
-    API.Text(p6, "Хуки: выключены")
-    API.Text(p6, "Устройство: "..(H.Mobile and "mobile" or "pc"))
-    API.Text(p6, "Drawing: "..tostring(H.Cap.Drawing).."  FileIO: "..tostring(H.Cap.FileIO))
-    local info = API.Text(p6, "JumpPower: --")
+    API.Text(p6, "Executor: " .. H.Executor)
+    API.Text(p6, "Хуки: нет (0 patched metatables)")
+    API.Text(p6, "FileIO: " .. tostring(H.Cap.FileIO) .. "  Drawing: " .. tostring(H.Cap.Drawing))
+    local info = API.Text(p6, "JumpPower(game): --")
     task.spawn(function()
         while H.Ready do
             pcall(function()
-                info.Text = ("JumpPower (game): %s   Writes: %d")
+                info.Text = ("JumpPower(game): %s • записей: %d")
                     :format(tostring(Preserve.base.JumpPower or "?"), Preserve.writes["Head.Size"] or 0)
             end)
             task.wait(1)
@@ -1882,35 +1801,31 @@ end
 
 --================================================================== INIT ==========
 Notify.Init()
-RGui = mk("Folder", { Name = "Overlay" }, CG)
-if not RGui.Parent then RGui.Parent = LP:WaitForChild("PlayerGui") end
+RGui = mk("Folder", { Name = "Overlay" }, PlayerGui)
 
 H.Reset()
 H.Start()
 buildWindow()
 buildContent()
 buildMobile()
-
 if mob then mob.BackgroundTransparency = 1 - State.mob_opac end
 
+H.BLog("=== INJECT v2.3-diag === executor=" .. H.Executor .. " fileio=" .. tostring(H.Cap.FileIO))
 H.Ready = true
-Notify.Send("HYPERION "..H.Version, H.Mobile and "тап по ☰ открывает меню" or "Insert — открыть меню", 4)
+Notify.Send("HYPERION diag", "всё выключено. Иди во вкладку Bisect", 5)
 
 --================================================================== UNLOAD =======
 function H.Unload()
     H.Ready = false
-    for _, n in pairs(H.Loops) do pcall(function() RS:UnbindFromRenderStep(n) end) end
+    for n in pairs(H.Loops) do pcall(function() RS:UnbindFromRenderStep(n) end) end
     for _, c in ipairs(H.Conns) do pcall(function() c:Disconnect() end) end
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     H.Loops = {}
-
     Alloc.Flush()
-    pcall(function() if Move.fly then Move.SetFly(false) end end)
-    pcall(function() if Move.noclipOn then Move.SetNoclip(false) end end)
+    if Move.fly then Move.SetFly(false) end
+    if Move.noclipOn then Move.SetNoclip(false) end
     Move.GiveOwner()
-    pcall(function() World.Apply(false) end)
-
-    -- откат проперей к игровым значениям
+    World.Apply(false)
     pcall(function()
         local c, hum = char()
         if hum then
@@ -1919,17 +1834,15 @@ function H.Unload()
         end
         if c then
             local hd = c:FindFirstChild("Head")
-            if hd and headOrig then hd.Size = headOrig end
+            if hd and Preserve.headOrig then hd.Size = Preserve.headOrig end
             for _, p in ipairs(c:GetDescendants()) do
                 if p:IsA("BasePart") and p.__hc ~= nil then p.CanCollide = p.__hc; p.__hc = nil end
             end
         end
     end)
-
     pcall(function() RGui:Destroy() end)
     pcall(function() gui:Destroy() end)
     pcall(function() nGui:Destroy() end)
-
     getgenv().HYPERION = nil
-    print("[HYPERION] выгружен, проперти восстановлены")
+    print("[HYPERION] unloaded")
 end
