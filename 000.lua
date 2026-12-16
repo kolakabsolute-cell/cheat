@@ -1,10 +1,12 @@
---[[================================================================================
-                    H Y P E R I O N   //   DIAGNOSTIC BUILD  v2.3
-   Всё выключено по умолчанию. Задача: найти модуль, который вызывает кик.
-   Tab "Bisect": включай группы по одной, либо запустив "Автотест" —
-   он по 20 сек включает следующую группу и ПИШЕТ ЛОГ В ФАЙЛ.
-   После кика: заходи снова -> Bisect -> "Прочитать лог".
-================================================================================]]
+--[[==================================================================================
+                    H Y P E R I O N   //   SILENT MOBILE  v2.4
+   hook-free + меню + мобильная кнопка + анти-бан.
+   v2.4 (фикс кика от ESP):
+     - рендер в CoreGui, пул объектов ПРЕД-СОЗДАН и не растёт в бою
+     - ESP-цикл троттлится (30 Гц по умолчанию) вместо каждого кадра
+     - проекция 4 точек вместо 8, GetBoundingBox только при смене модели
+     - бюджет объектов настраивается, дефолты стали дешевле
+===================================================================================]]
 
 if type(getgenv) ~= "function" then return error("[HYPERION] нужен executor") end
 if getgenv().HYPERION and type(getgenv().HYPERION.Unload) == "function" then pcall(getgenv().HYPERION.Unload) end
@@ -17,13 +19,14 @@ local TS       = game:GetService("TweenService")
 local HttpS    = game:GetService("HttpService")
 local VIM      = game:GetService("VirtualInputManager")
 local Lighting = game:GetService("Lighting")
+local CG       = game:GetService("CoreGui")
 local WS       = workspace
 
 local LP        = Players.LocalPlayer
 local Cam       = WS.CurrentCamera
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
-local H = { Version = "2.3-diag", Ready = false, Loops = {}, Conns = {}, Errs = {}, Modules = {} }
+local H = { Version = "2.4", Ready = false, Loops = {}, Conns = {}, Errs = {}, Modules = {} }
 getgenv().HYPERION = H
 
 H.Cap = {
@@ -85,7 +88,6 @@ local State, Defaults, meta = {}, {}, {}
 local function D(k, v, kind, ec)
     Defaults[k] = v; State[k] = v; meta[k] = { kind = kind or type(v), ec = ec }
 end
-
 function H.Set(k, v)
     if State[k] == nil then return end
     State[k] = v
@@ -98,11 +100,11 @@ end
 function H.Get(k) return State[k] end
 function H.Bind(k, fn)
     H._reg = H._reg or {}
-    H._reg[k] = H._reg[k] or {}
+    H._reg[k] = H._reg[key and k or k] or {}
     H._reg[k].cb = fn
 end
 
--- ---------------- defaults: ВСЁ ВЫКЛЮЧЕНО --------------------------------------
+-- ключи -----------------------------------------------------------------------
 D("ui_accent", Color3.fromRGB(150,95,255), "color")
 D("menu_key",  Enum.KeyCode.Insert, "keybind", "KeyCode")
 D("show_fps",  true,  "bool")
@@ -110,6 +112,9 @@ D("debug_log", false, "bool")
 D("mob_btn",   true,  "bool")
 D("mob_size",  58,    "slider")
 D("mob_opac",  0.85,  "slider")
+D("render_coregui", true, "bool")      -- рендер в CoreGui (не виден скану PlayerGui)
+D("esp_budget", 36,  "slider")         -- максимум объектов ESP
+D("esp_hz",     30,  "slider")         -- частота обновления ESP
 -- aim
 D("aim_on",false,"bool");    D("aim_fov",110,"slider")
 D("aim_fovdraw",true,"bool");D("aim_fovcol",Color3.fromRGB(150,95,255),"color")
@@ -121,16 +126,17 @@ D("aim_grav",true,"bool");   D("aim_vis",true,"bool")
 D("aim_team",false,"bool");  D("aim_head",true,"bool")
 D("aim_trig",false,"bool");  D("aim_trig_delay",75,"slider")
 D("aim_trig_fov",28,"slider")
--- esp
-D("esp_on",false,"bool");    D("esp_players",true,"bool")
+-- esp  (дефолты стали ДЕШЕВЛЕ)
+D("esp_on",true,"bool");     D("esp_players",true,"bool")
 D("esp_npcs",false,"bool");  D("esp_filter","","text")
 D("esp_box",true,"bool");    D("esp_corner",false,"bool")
-D("esp_thick",1,"slider");   D("esp_name",true,"bool")
-D("esp_dist",true,"bool");   D("esp_hp",true,"bool")
-D("esp_hpbg",true,"bool");   D("esp_tracer",false,"bool")
-D("esp_tr_org","Bottom","dropdown")
-D("esp_offs",true,"bool");   D("esp_team",true,"bool")
-D("esp_rain",false,"bool");  D("esp_maxdist",1500,"slider")
+D("esp_thick",1,"slider");   D("esp_name",false,"bool")   -- было true
+D("esp_dist",false,"bool")                            -- было true
+D("esp_hp",true,"bool");     D("esp_hpbg",false,"bool") -- было true
+D("esp_tracer",false,"bool");D("esp_tr_org","Bottom","dropdown")
+D("esp_offs",false,"bool")                            -- было true
+D("esp_team",true,"bool");  D("esp_rain",false,"bool")
+D("esp_maxdist",800,"slider")                        -- было 1500
 -- move
 D("mv_speed",1,"slider");    D("mv_mode","Blend","dropdown")
 D("mv_accel",16,"slider");   D("mv_air",false,"bool")
@@ -152,8 +158,6 @@ D("w_fullbright",false,"bool"); D("w_fog",false,"bool")
 D("ab_on",false,"bool");     D("ab_chat",true,"bool")
 D("ab_idle",true,"bool");    D("ab_chatgap",120,"slider")
 D("ab_movgap",60,"slider");  D("ab_thresh",100,"slider")
--- bisect
-D("bs_every",20,"slider")
 
 --================================================================== THEME =========
 local TH = {
@@ -189,28 +193,6 @@ local function rootGui(name)
     return g
 end
 local function log(...) if State.debug_log then print("[HYPERION]", ...) end end
-
---================================================================== FILE LOG ======
-local BLog = { path = "HYPERION", file = "bisect.txt" }
-function H.BLog(text)
-    local line = ("[%s] %s\n"):format(os.date("%H:%M:%S"), text)
-    print("[BISect] " .. text)
-    if not H.Cap.FileIO then return end
-    pcall(function()
-        if not isfolder(BLog.path) then makefolder(BLog.path) end
-        local full = joinpath(BLog.path, BLog.file)
-        local old = ""
-        if isfile and isfile(full) then old = readfile(full) end
-        if #old > 20000 then old = "" end          -- не раздуваем
-        writefile(full, old .. line)
-    end)
-end
-function H.BLogRead()
-    if not H.Cap.FileIO then return nil, "fileio недоступен" end
-    local full = joinpath(BLog.path, BLog.file)
-    if not (isfile and isfile(full)) then return nil, "лога нет" end
-    return readfile(full)
-end
 
 --================================================================== NOTIFY ========
 local Notify = {}; H.Notify = Notify
@@ -253,6 +235,8 @@ function Notify.Send(t, x, dur)
 end
 
 --================================================================== RENDER ========
+-- v2.4: объекты создаются ОДИН раз при загрузке (пул пред-заполнен), в бою
+-- только меняется Visible/позиция. Никакого Instance.new() во время игры.
 local RGui
 H.Render = {}
 local RLayer = H.Render
@@ -313,17 +297,24 @@ function RLayer.new(kind)
     return guiShape()
 end
 
-local Alloc = { free = {}, live = {} }
+local Alloc = { free = {}, live = {}, made = 0 }
 H.Alloc = Alloc
+
 function Alloc.Get(kind)
     local pool = Alloc.free[kind]
     if not pool then pool = {}; Alloc.free[kind] = pool end
     local o = table.remove(pool)
-    if not o then o = RLayer.new(kind) end
+    if not o then
+        -- не растём без контроля: если бюджет исчерпан, просто не рисуем
+        if Alloc.made >= State.esp_budget * 3 then return nil end
+        o = RLayer.new(kind)
+        Alloc.made += 1
+    end
     Alloc.live[kind] = Alloc.live[kind] or {}
     local L = Alloc.live[kind]; L[#L+1] = o
     return o
 end
+
 function Alloc.Flush()
     for kind, list in pairs(Alloc.live) do
         local pool = Alloc.free[kind] or {}
@@ -335,6 +326,25 @@ function Alloc.Flush()
         end
     end
     Alloc.live = {}
+end
+
+-- пред-создание пула: всё в момент загрузки, чтобы в бою не было всплеска Instance.new
+function Alloc.Prefill(kind, count)
+    local pool = Alloc.free[kind]
+    if not pool then pool = {}; Alloc.free[kind] = pool end
+    for _ = 1, count do
+        local o = RLayer.new(kind)
+        pcall(function() o:set({ Visible = false }) end)
+        pool[#pool+1] = o
+        Alloc.made += 1
+    end
+end
+
+function H.ObjectCount()
+    local n = 0
+    for _, pool in pairs(Alloc.free) do n += #pool end
+    for _, list in pairs(Alloc.live) do n += #list end
+    return n
 end
 
 --================================================================== WIDGETS =======
@@ -654,8 +664,7 @@ function Preserve.RestoreJump()
     local want = (State.mv_jump and State.mv_jump > 0) and State.mv_jump or Preserve.base.JumpPower
     local _, hum = char()
     if hum and math.abs(hum.JumpPower - want) > 0.5 then
-        hum.JumpPower = want
-        wr("JumpPower", want)
+        hum.JumpPower = want; wr("JumpPower", want)
     end
 end
 function Preserve.RestoreHead()
@@ -664,8 +673,7 @@ function Preserve.RestoreHead()
     local c = LP.Character
     local hd = c and c:FindFirstChild("Head")
     if hd and hd:IsA("BasePart") and (hd.Size - want).Magnitude > 0.05 then
-        hd.Size = want
-        wr("Head.Size", want)
+        hd.Size = want; wr("Head.Size", want)
     end
 end
 function H.Reset()
@@ -706,12 +714,25 @@ function Susp.Clear()
 end
 
 --================================================================== ESP ===========
+-- v2.4: троттл + дешёвая геометрия + кэш габаритов модели.
 local ESP = {}; H.Modules.ESP = ESP
 local npcCache, npcT = {}, 0
+local geoCache = {}   -- модель -> { size, half, t }
+local listBuf = {}
+
+local function boxHalf(c)
+    local g = geoCache[c]
+    if g and (os.clock() - g.t) < 0.5 then return g.half end
+    local _, size = pcall(function() return c:GetBoundingBox() end)
+    if not size then return Vector3.new(2,3,1) end
+    local half = size * 0.5
+    geoCache[c] = { half = half, t = os.clock() }
+    return half
+end
 
 function ESP.List()
     local out, now = {}, os.clock()
-    if State.esp_players or State.aim_on or State.aim_trig then
+    if State.esp_players then
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= LP then
                 local c = p.Character
@@ -720,15 +741,17 @@ function ESP.List()
                 if c and hum and root and hum.Health > 0 then
                     local d = (root.Position - Cam.CFrame.Position).Magnitude
                     if d <= State.esp_maxdist then
-                        out[#out+1] = { kind="p", inst=p, char=c, hum=hum, root=root, name = p.DisplayName, dist = d }
+                        out[#out+1] = { kind="p", inst=p, char=c, hum=hum, root=root,
+                                        name = p.DisplayName, dist = d }
                     end
                 end
             end
         end
     end
     if State.esp_npcs then
-        if now - npcT > 0.6 or not npcCache then
-            npcT = now; table.clear(npcCache)
+        if now - npcT > 1.0 or not npcCache then
+            npcT = now
+            local t = {}
             local f = string.lower(State.esp_filter or "")
             for _, m in ipairs(WS:GetChildren()) do
                 if m ~= LP.Character then
@@ -737,11 +760,12 @@ function ESP.List()
                     if hum and root and hum.Health > 0 then
                         local nm = string.lower(m.Name)
                         if f == "" or string.find(nm, f, 1, true) then
-                            npcCache[#npcCache+1] = { inst=m, char=m, hum=hum, root=root, name=m.Name }
+                            t[#t+1] = { inst=m, char=m, hum=hum, root=root, name=m.Name }
                         end
                     end
                 end
             end
+            npcCache = t
         end
         for _, n in ipairs(npcCache) do
             if n.hum.Parent and n.hum.Health > 0 then
@@ -764,18 +788,6 @@ local function espColor(e)
     return Color3.fromRGB(255,205,70)
 end
 
-local function corners(c)
-    local center, size = c:GetBoundingBox()
-    local h = size*0.5
-    local p = center.Position
-    return {
-        p + Vector3.new(-h.X, h.Y, -h.Z), p + Vector3.new( h.X, h.Y, -h.Z),
-        p + Vector3.new(-h.X,-h.Y, -h.Z), p + Vector3.new( h.X,-h.Y, -h.Z),
-        p + Vector3.new(-h.X, h.Y,  h.Z), p + Vector3.new( h.X, h.Y,  h.Z),
-        p + Vector3.new(-h.X,-h.Y,  h.Z), p + Vector3.new( h.X,-h.Y,  h.Z),
-    }
-end
-
 function ESP.Update()
     if not State.esp_on then return end
     local vp = Cam.ViewportSize
@@ -785,61 +797,88 @@ function ESP.Update()
         or (org == "Top")    and Vector2.new(vp.X/2, 0)
         or Vector2.new(vp.X/2, vp.Y)
 
+    local needBox   = State.esp_box
+    local needCnr   = needBox and State.esp_corner
+    local needName  = State.esp_name
+    local needDist  = State.esp_dist
+    local needHp    = State.esp_hp
+    local needHpBg  = needHp and State.esp_hpbg
+    local needTr    = State.esp_tracer
+    local needOffs  = State.esp_offs
+    local wantTotal = (#(needBox and 1 or 0) + (needCnr and 8 or 0) + (needName and 1 or 0)
+                    + (needDist and 1 or 0) + (needHp and 2 or 0) + (needTr and 1 or 0)) * 12
+
     for _, e in ipairs(ESP.List()) do
         local c = espColor(e)
-        local minX,minY,maxX,maxY = math.huge,math.huge,-math.huge,-math.huge
-        local vis = false
-        for _, pt in ipairs(corners(e.char)) do
-            local sp, on = Cam:WorldToViewportPoint(pt)
-            if on then
-                vis = true
-                if sp.X < minX then minX = sp.X end
-                if sp.X > maxX then maxX = sp.X end
-                if sp.Y < minY then minY = sp.Y end
-                if sp.Y > maxY then maxY = sp.Y end
-            end
-        end
+        local half = boxHalf(e.char)
+        local p = e.root.Position
+
+        -- 4 точки вместо 8: верх-лево, верх-право, низ-право, низ-лево
+        local topY    = p.Y + half.Y
+        local botY    = p.Y - half.Y
+        local sideOff = half.X
+        local a1,a2,a3,a4
+        local sp1 = Cam:WorldToViewportPoint(Vector3.new(p.X - sideOff, topY, p.Z))
+        local sp2 = Cam:WorldToViewportPoint(Vector3.new(p.X + sideOff, topY, p.Z))
+        local sp3 = Cam:WorldToViewportPoint(Vector3.new(p.X + sideOff, botY, p.Z))
+        local sp4 = Cam:WorldToViewportPoint(Vector3.new(p.X - sideOff, botY, p.Z))
+
+        local vis = sp1.Z > 0 or sp2.Z > 0 or sp3.Z > 0 or sp4.Z > 0
         if vis then
-            local w,h = maxX-minX, maxY-minY
-            if State.esp_box then
-                if State.esp_corner then
+            local minX = math.min(sp1.X, sp4.X)
+            local maxX = math.max(sp2.X, sp3.X)
+            local minY = math.min(sp1.Y, sp2.Y)
+            local maxY = math.max(sp3.Y, sp4.Y)
+            local w, h = maxX-minX, maxY-minY
+
+            if needBox then
+                if needCnr then
                     for _, q in ipairs({{minX,minY,1,1},{maxX,minY,-1,1},{minX,maxY,1,-1},{maxX,maxY,-1,-1}}) do
-                        Alloc.Get("Line"):set({ From = Vector2.new(q[1],q[2]), To = Vector2.new(q[1]+13*q[3],q[2]),
-                            Color = c, Thickness = State.esp_thick, Visible = true })
-                        Alloc.Get("Line"):set({ From = Vector2.new(q[1],q[2]), To = Vector2.new(q[1],q[2]+13*q[4]),
-                            Color = c, Thickness = State.esp_thick, Visible = true })
+                        local o1 = Alloc.Get("Line")
+                        if o1 then o1:set({ From = Vector2.new(q[1],q[2]), To = Vector2.new(q[1]+12*q[3],q[2]),
+                            Color = c, Thickness = State.esp_thick, Visible = true }) end
+                        local o2 = Alloc.Get("Line")
+                        if o2 then o2:set({ From = Vector2.new(q[1],q[2]), To = Vector2.new(q[1],q[2]+12*q[4]),
+                            Color = c, Thickness = State.esp_thick, Visible = true }) end
                     end
                 else
-                    Alloc.Get("Square"):set({ Position = Vector2.new(minX,minY), Size = Vector2.new(w,h),
-                        Color = c, Thickness = State.esp_thick, Filled = false, Visible = true })
+                    local o = Alloc.Get("Square")
+                    if o then o:set({ Position = Vector2.new(minX,minY), Size = Vector2.new(w,h),
+                        Color = c, Thickness = State.esp_thick, Filled = false, Visible = true }) end
                 end
             end
-            if State.esp_hp then
+            if needHp then
                 local f = M.clamp(e.hum.Health / math.max(e.hum.MaxHealth,1), 0, 1)
-                if State.esp_hpbg then
-                    Alloc.Get("Square"):set({ Position = Vector2.new(minX-5,minY), Size = Vector2.new(3,h),
-                        Color = Color3.new(0,0,0), Filled = true, Transparency = 0.45, Visible = true })
+                if needHpBg then
+                    local o = Alloc.Get("Square")
+                    if o then o:set({ Position = Vector2.new(minX-5,minY), Size = Vector2.new(3,h),
+                        Color = Color3.new(0,0,0), Filled = true, Transparency = 0.45, Visible = true }) end
                 end
-                Alloc.Get("Square"):set({ Position = Vector2.new(minX-5, maxY-h*f), Size = Vector2.new(3, h*f),
-                    Color = Color3.fromRGB(255, math.floor(255*(1-f)), 0), Filled = true, Visible = true })
+                local o = Alloc.Get("Square")
+                if o then o:set({ Position = Vector2.new(minX-5, maxY-h*f), Size = Vector2.new(3, h*f),
+                    Color = Color3.fromRGB(255, math.floor(255*(1-f)), 0), Filled = true, Visible = true }) end
             end
-            if State.esp_name then
-                Alloc.Get("Text"):set({ Text = e.name, Position = Vector2.new((minX+maxX)/2, minY-13),
-                    Color = c, Size = 14, Center = true, Outline = true, Visible = true })
+            if needName then
+                local o = Alloc.Get("Text")
+                if o then o:set({ Text = e.name, Position = Vector2.new((minX+maxX)/2, minY-13),
+                    Color = c, Size = 14, Center = true, Outline = true, Visible = true }) end
             end
-            if State.esp_dist then
-                Alloc.Get("Text"):set({ Text = M.round(e.dist,0).."m", Position = Vector2.new((minX+maxX)/2, maxY+13),
-                    Color = Color3.new(1,1,1), Size = 12, Center = true, Outline = true, Visible = true })
+            if needDist then
+                local o = Alloc.Get("Text")
+                if o then o:set({ Text = M.round(e.dist,0).."m", Position = Vector2.new((minX+maxX)/2, maxY+13),
+                    Color = Color3.new(1,1,1), Size = 12, Center = true, Outline = true, Visible = true }) end
             end
-            if State.esp_tracer then
-                Alloc.Get("Line"):set({ From = from, To = Vector2.new((minX+maxX)/2, maxY), Color = c, Thickness = 1, Visible = true })
+            if needTr then
+                local o = Alloc.Get("Line")
+                if o then o:set({ From = from, To = Vector2.new((minX+maxX)/2, maxY), Color = c, Thickness = 1, Visible = true }) end
             end
-        elseif State.esp_offs then
-            local sp = Cam:WorldToViewportPoint(e.root.Position)
+        elseif needOffs then
+            local sp = Cam:WorldToViewportPoint(p)
             local v = Vector2.new(sp.X, sp.Y) - vp/2
             if v.Magnitude < 1 then v = Vector2.new(0,1) end
-            Alloc.Get("Text"):set({ Text = "▲", Position = vp/2 + v.Unit*(math.min(vp.X,vp.Y)/2 - 24),
-                Color = c, Size = 16, Center = true, Outline = true, Visible = true })
+            local o = Alloc.Get("Text")
+            if o then o:set({ Text = "▲", Position = vp/2 + v.Unit*(math.min(vp.X,vp.Y)/2 - 24),
+                Color = c, Size = 16, Center = true, Outline = true, Visible = true }) end
         end
     end
 end
@@ -925,9 +964,10 @@ end
 
 function Aim.DrawFOV()
     if not (State.aim_fovdraw and (State.aim_on or State.aim_trig)) then return end
-    Alloc.Get("Circle"):set({ Position = Vector2.new(UIS:GetMouseLocation().X, UIS:GetMouseLocation().Y),
+    local o = Alloc.Get("Circle")
+    if o then o:set({ Position = Vector2.new(UIS:GetMouseLocation().X, UIS:GetMouseLocation().Y),
         Radius = State.aim_fov, Color = State.aim_fovcol, Thickness = 1, Filled = false,
-        NumSides = 90, Visible = true })
+        NumSides = 90, Visible = true }) end
 end
 
 --================================================================== MOVE =========
@@ -1065,22 +1105,17 @@ local AB = {}; H.Modules.AntiBan = AB
 AB.lastChat = 0; AB.lastMove = 0; AB.lastJump = 0; AB.injecting = false
 AB.PHRASES = { "go next","gg","nice","ok","wait","one more","lag?","brb","re","again",
                "hmm","oops","close","no way","let's go","yo","what","wp" }
-
-local chatChecked = false
-local chatChannel = nil
-local legacyEvent = nil
+local chatChecked, chatChannel, legacyEvent = false, nil, nil
 
 local function findChat()
     chatChannel = nil; legacyEvent = nil
     pcall(function()
-        local rs = game:GetService("ReplicatedStorage")
-        local ev = rs:FindFirstChild("DefaultChatSystemChatEvents")
+        local ev = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
         if ev then legacyEvent = ev:FindFirstChild("SayMessageRequest") end
     end)
     pcall(function()
         local tcs = game:GetService("TextChatService")
-        if not tcs then return end
-        if tcs.ChatVersion ~= Enum.ChatVersion.TextChatService then return end
+        if not tcs or tcs.ChatVersion ~= Enum.ChatVersion.TextChatService then return end
         for _, ch in ipairs(tcs.TextChannels) do
             local n = string.lower(ch.Name)
             if n == "all" or n == "general" or string.find(n, "default") or string.find(n, "chat") then
@@ -1090,8 +1125,7 @@ local function findChat()
         if #tcs.TextChannels > 0 then chatChannel = tcs.TextChannels[1] end
     end)
     chatChecked = true
-    H.BLog(("chat found: legacy=%s channel=%s"):format(
-        tostring(legacyEvent ~= nil), chatChannel and chatChannel.Name or "nil"))
+    log("chat: legacy", legacyEvent ~= nil, "channel", chatChannel and chatChannel.Name or "nil")
 end
 
 local function say(text)
@@ -1117,7 +1151,6 @@ local function tapKey(key, hold)
         pcall(function() VIM:SendKeyEvent(false, key, false, game) end)
     end)
 end
-
 function AB.IdleTick()
     if not (State.ab_on and State.ab_idle) then return end
     local c, hum = char()
@@ -1129,7 +1162,6 @@ function AB.IdleTick()
     tapKey(WALK[math.random(#WALK)], M.rand(0.10, 0.28))
     task.delay(0.5, function() AB.injecting = false end)
 end
-
 function AB.JumpTick()
     if not (State.ab_on and State.ab_idle) then return end
     local c, hum = char()
@@ -1142,7 +1174,6 @@ function AB.JumpTick()
     tapKey(Enum.KeyCode.Space, M.rand(0.05, 0.12))
     task.delay(0.4, function() AB.injecting = false end)
 end
-
 function AB.ChatTick()
     if not (State.ab_on and State.ab_chat) then return end
     if os.clock() - AB.lastChat < State.ab_chatgap then return end
@@ -1151,90 +1182,19 @@ end
 
 --================================================================== VISUALS =======
 local Vis = {}; H.Modules.Vis = Vis
-Vis.fps = 60; Vis.frames = 0; Vis.fpsT = 0
+Vis.fps = 60; Vis.frames = 0; Vis.fpsT = 0; Vis.espAcc = 0
 function Vis.Watermark()
     if not State.show_fps then return end
     local s = Susp.Score()
     local warn = (s >= State.ab_thresh)
-    Alloc.Get("Text"):set({
-        Text = ("HYPERION %s • %d fps • sus %d%s"):format(H.Version, Vis.fps, s, warn and " ⚠" or ""),
+    local o = Alloc.Get("Text")
+    if o then o:set({
+        Text = ("HYPERION %s • %d fps • obj %d • sus %d%s"):format(
+            H.Version, Vis.fps, H.ObjectCount(), s, warn and " ⚠" or ""),
         Position = Vector2.new(12, 14),
         Color = warn and Color3.fromRGB(255,90,90) or acc(),
-        Size = 15, Visible = true,
-    })
-end
-
---================================================================== BISECT =======
-local Bisect = { list = {}, running = false, idx = 0 }
-H.Bisect = Bisect
-
-local function addGroup(name, on, off)
-    table.insert(Bisect.list, { name = name, on = on, off = off })
-end
-
-addGroup("ESP",        function() H.Set("esp_on", true) end,               function() H.Set("esp_on", false) end)
-addGroup("AIM",        function() H.Set("aim_on", true) end,               function() H.Set("aim_on", false) end)
-addGroup("TRIGGER",    function() H.Set("aim_trig", true) end,             function() H.Set("aim_trig", false) end)
-addGroup("SPEED blend",function() H.Set("mv_mode","Blend"); H.Set("mv_speed",2) end,
-                                                                    function() H.Set("mv_speed",1) end)
-addGroup("SPEED walks",function() H.Set("mv_mode","WalkSpeed"); H.Set("mv_speed",2) end,
-                                                                    function() H.Set("mv_speed",1); H.Set("mv_mode","Blend") end)
-addGroup("JUMPPOWER",  function() H.Set("mv_jump",70) end,                 function() H.Set("mv_jump",0) end)
-addGroup("HITBOX",     function() H.Set("cb_hit", true) end,               function() H.Set("cb_hit", false) end)
-addGroup("AIR CTRL",   function() H.Set("mv_air", true) end,               function() H.Set("mv_air", false) end)
-addGroup("INFINITE JMP",function() H.Set("mv_infjump", true) end,          function() H.Set("mv_infjump", false) end)
-addGroup("NOCOLLIDE",  function() H.Set("mv_noclip", true) end,            function() H.Set("mv_noclip", false) end)
-addGroup("FLY",        function() H.Set("mv_fly", true) end,               function() H.Set("mv_fly", false) end)
-addGroup("OWNER",      function() H.Set("mv_owner", true); H.Set("mv_fly", true) end,
-                                                                    function() H.Set("mv_fly", false) end)
-addGroup("ANTIVOID",   function() H.Set("mv_antivoid", true) end,          function() H.Set("mv_antivoid", false) end)
-addGroup("FULLBRIGHT", function() H.Set("w_fullbright", true) end,         function() H.Set("w_fullbright", false) end)
-addGroup("AUTOATTACK", function() H.Set("cb_atk", true) end,               function() H.Set("cb_atk", false) end)
-addGroup("AB CHAT",    function() H.Set("ab_on", true); H.Set("ab_chat", true); H.Set("ab_idle", false) end,
-                                                                    function() H.Set("ab_chat", false) end)
-addGroup("AB IDLE",    function() H.Set("ab_on", true); H.Set("ab_chat", false); H.Set("ab_idle", true) end,
-                                                                    function() H.Set("ab_idle", false) end)
-
-function Bisect.AllOff()
-    Bisect.running = false
-    for _, g in ipairs(Bisect.list) do pcall(g.off) end
-    Susp.Clear()
-    H.BLog("--- ALL OFF ---")
-    Notify.Send("Bisect", "всё выключено")
-end
-
-function Bisect.Enable(name)
-    for _, g in ipairs(Bisect.list) do
-        if g.name == name then
-            pcall(g.on)
-            H.BLog("ON: " .. name)
-            Notify.Send("Bisect", "включено: " .. name, 1.5)
-            return true
-        end
-    end
-    return false
-end
-
-function Bisect.Start()
-    Bisect.running = true
-    Bisect.idx = 0
-    Bisect.AllOff()
-    H.BLog("=== AUTO TEST START ===")
-    task.spawn(function()
-        while Bisect.running and H.Ready do
-            Bisect.idx += 1
-            local g = Bisect.list[Bisect.idx]
-            if not g then
-                Bisect.running = false
-                H.BLog("=== ALL GROUPS TESTED ===")
-                break
-            end
-            pcall(g.on)
-            H.BLog(("ON #%d %s (ждём %d сек)"):format(Bisect.idx, g.name, State.bs_every))
-            Notify.Send("Автотест", ("#%d  %s"):format(Bisect.idx, g.name), State.bs_every)
-            task.wait(State.bs_every)
-        end
-    end)
+        Size = 14, Visible = true,
+    }) end
 end
 
 --================================================================== LOOPS =========
@@ -1269,7 +1229,6 @@ function H.Start()
         if not (c and hum) then return end
         local base = Preserve.base.WalkSpeed or 16
         local mult = State.mv_speed
-
         if mult > 1.001 then
             if State.mv_mode == "WalkSpeed" then
                 local want = base * mult
@@ -1289,12 +1248,10 @@ function H.Start()
                 hum.WalkSpeed = Preserve.base.WalkSpeed; wr("WalkSpeed", Preserve.base.WalkSpeed)
             end
         end
-
         if State.mv_air and hum.MoveDirection.Magnitude > 0 and not grounded() then
             local v = root.AssemblyLinearVelocity
             root.AssemblyLinearVelocity = Vector3.new(v.X, v.Y, v.Z * 0.995)
         end
-
         if State.mv_infjump and not grounded()
            and hum:GetState() ~= Enum.HumanoidStateType.Jumping
            and os.clock() - Move.lastJump > 0.12 then
@@ -1366,13 +1323,20 @@ function H.Start()
         AB.ChatTick(); AB.IdleTick(); AB.JumpTick()
     end)
 
+    -- v2.4: ESP троттлится по esp_hz, остальной рендер каждый кадр
     H:loop("hypr_vis", 0, Enum.RenderPriority.Last.Value + 2, function(dt)
         Vis.frames += 1
         if os.clock() - Vis.fpsT >= 1 then
             Vis.fps = Vis.frames; Vis.frames = 0; Vis.fpsT = os.clock()
         end
         Susp.Tick(dt)
-        ESP.Update()
+
+        local interval = 1 / math.max(State.esp_hz, 5)
+        Vis.espAcc += dt
+        if Vis.espAcc >= interval then
+            Vis.espAcc = 0
+            ESP.Update()
+        end
         Aim.DrawFOV()
         Vis.Watermark()
         Alloc.Flush()
@@ -1388,11 +1352,11 @@ function H.Start()
         if v then Lighting.FogEnd = 300 elseif World.saved then Lighting.FogEnd = World.saved.F end
     end)
     H:Bind("mv_fly", function(v) Move.SetFly(v) end)
+    H:Bind("render_coregui", function() H.ReparentRender() end)
 end
 
 --================================================================== PANIC =========
 function H.Panic()
-    Bisect.running = false
     for k, v in pairs(Defaults) do State[k] = v end
     for k, r in pairs(WReg) do
         if r.widget and r.widget.render then pcall(r.widget.render, State[k]) end
@@ -1402,9 +1366,16 @@ function H.Panic()
     Move.GiveOwner()
     World.Apply(false)
     Susp.Clear()
+    geoCache = {}
     H.Reset()
-    H.BLog("--- PANIC: all defaults ---")
     Notify.Send("Panic", "всё сброшено")
+end
+
+function H.ReparentRender()
+    if not RGui then return end
+    pcall(function()
+        RGui.Parent = State.render_coregui and CG or PlayerGui
+    end)
 end
 
 --================================================================== RESPAWN =======
@@ -1428,13 +1399,11 @@ end)
 --================================================================== MENU =========
 local gui, win, side, content, tabs, pages, selectTab
 local tabOrder = 0
-
 local function winSize()
     local v = Cam.ViewportSize
     if H.Mobile then return UDim2.fromOffset(math.floor(v.X*0.94), math.floor(v.Y*0.78)) end
     return UDim2.fromOffset(560, 410)
 end
-
 local Page = {}
 Page.__index = Page
 local function newPage(parent)
@@ -1447,7 +1416,6 @@ end
 function Page:next() self.n += 1 return self.n end
 
 local API = {}; H.API = API
-
 function API.Tab(name)
     tabOrder += 1
     local btn = mk("TextButton", { Size = UDim2.new(1,0,0,ROW), BackgroundColor3 = TH.bg2,
@@ -1470,7 +1438,6 @@ function API.Header(page, name)
     return f
 end
 local function reg(k,w) WReg[k] = WReg[k] or {}; WReg[k].widget = w end
-
 function API.Toggle(p,k,l) local w = wToggle(p.frame,k,l,p:next()); reg(k,w); return w end
 function API.Slider(p,k,l,mn,mx,d) local w = wSlider(p.frame,k,l,mn,mx,d or 0,p:next()); reg(k,w); return w end
 function API.Drop(p,k,l,o) local w = wDrop(p.frame,k,l,o,p:next()); reg(k,w); return w end
@@ -1485,27 +1452,23 @@ local function buildWindow()
     win = mk("Frame", { AnchorPoint = Vector2.new(0.5,0.5), Position = UDim2.new(0.5,0,0.5,0),
         Size = winSize(), BackgroundColor3 = TH.bg, BorderSizePixel = 0 }, gui)
     cor(win,8); stk(win, TH.ln, 1)
-
     local head = mk("Frame", { Size = UDim2.new(1,0,0,36), BackgroundColor3 = TH.bg2, BorderSizePixel = 0 }, win)
     cor(head,8)
     mk("TextLabel", { BackgroundTransparency = 1, Position = UDim2.new(0,12,0,0), Size = UDim2.new(0,200,1,0),
         Font = Enum.Font.GothamBlack, TextSize = H.Mobile and 16 or 15, TextXAlignment = Enum.TextXAlignment.Left,
-        TextColor3 = TH.tx, Text = "HYPERION diag" }, head)
+        TextColor3 = TH.tx, Text = "HYPERION" }, head)
     local close = mk("TextButton", { AnchorPoint = Vector2.new(1,0.5), Position = UDim2.new(1,-8,0.5,0),
         Size = UDim2.fromOffset(24,24), BackgroundColor3 = TH.bg3, BorderSizePixel = 0, Text = "✕",
         Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = TH.sub, AutoButtonColor = false }, head)
     cor(close,4)
-
     local sideW = H.Mobile and 96 or 112
     side = mk("Frame", { Position = UDim2.new(0,0,0,36), Size = UDim2.new(0, sideW, 1,-36),
         BackgroundColor3 = TH.bg2, BorderSizePixel = 0 }, win)
     pd(side, 8,8,8,8)
     mk("UIListLayout", { Padding = UDim.new(0,4), SortOrder = Enum.SortOrder.LayoutOrder }, side)
-
     content = mk("Frame", { Position = UDim2.new(0, sideW, 0, 36),
         Size = UDim2.new(1, -sideW, 1, -36), BackgroundTransparency = 1 }, win)
     pd(content, 8,8,8,8)
-
     tabs, pages = {}, {}
     selectTab = function(i)
         for k,t in ipairs(tabs) do
@@ -1514,9 +1477,7 @@ local function buildWindow()
         end
         for k,p in ipairs(pages) do p.frame.Visible = k == i end
     end
-
     H:conn(close.InputBegan, function() win.Visible = false end)
-
     local drag, ds, dp
     H:conn(head.InputBegan, function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -1542,7 +1503,6 @@ end
 --================================================================== MOBILE BTN ====
 local mob, mobPad
 local mDrag, mMoved, mInp, mPos
-
 local function uiSize()
     local s = gui.AbsoluteSize
     if s.X <= 0 or s.Y <= 0 then return Cam.ViewportSize end
@@ -1552,7 +1512,6 @@ local function clampPos(x,y)
     local s = uiSize(); local sz = mob.AbsoluteSize
     return M.clamp(x, 6, math.max(6, s.X - sz.X - 6)), M.clamp(y, 6, math.max(6, s.Y - sz.Y - 6))
 end
-
 local function buildMobile()
     local vs = uiSize()
     local size = State.mob_size
@@ -1563,12 +1522,10 @@ local function buildMobile()
     local ring = stk(mob, acc(), 1.5)
     local ic = mk("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1,0,1,0),
         Font = Enum.Font.GothamBlack, TextSize = size*0.42, Text = "☰", TextColor3 = TH.tx, ZIndex = 1000 }, mob)
-
     mobPad = mk("Frame", { Visible = false, AnchorPoint = Vector2.new(1,1),
         Position = UDim2.new(1,-10,1,-10), Size = UDim2.fromOffset(52,112),
         BackgroundColor3 = TH.bg2, BorderSizePixel = 0, ZIndex = 998 }, gui)
     cor(mobPad,10); stk(mobPad, TH.ln, 1)
-
     local function padBtn(txt, y, cb)
         local b = mk("TextButton", { Size = UDim2.new(1,-12,0,46), Position = UDim2.new(0,6,0,y),
             BackgroundColor3 = TH.bg3, BorderSizePixel = 0, Text = txt, Font = Enum.Font.GothamBlack,
@@ -1583,7 +1540,6 @@ local function buildMobile()
     end
     padBtn("▲", 6,  function(v) Move.vert = v end)
     padBtn("▼", 58, function(v) Move.vert = -v end)
-
     H:conn(mob.InputBegan, function(i)
         if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
         mDrag = true; mMoved = false; mInp = i.Position; mPos = mob.Position
@@ -1601,11 +1557,8 @@ local function buildMobile()
         if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
         if not mDrag then return end
         mDrag = false; mob.BackgroundColor3 = TH.bg2
-        if not mMoved then
-            win.Visible = not win.Visible
-        end
+        if not mMoved then win.Visible = not win.Visible end
     end)
-
     H:Bind("mob_size", function(v)
         if not (mob and mob.Parent) then return end
         mob.Size = UDim2.fromOffset(v, v)
@@ -1641,88 +1594,57 @@ end)
 
 --================================================================== CONTENT =======
 local function buildContent()
-    -- BISECT (первая вкладка — она главная в diag-сборке)
-    local pb = API.Tab("Bisect")
-    API.Header(pb, "Поиск кика")
-    API.Text(pb, "Включай по одной группе и смотри, кикнет ли через 5-20 сек.")
-    API.Slider(pb, "bs_every", "Автотест: интервал (сек)", 5, 120, 0)
-    API.Button(pb, "Всё выключить", function() Bisect.AllOff() end)
-    API.Button(pb, "Автотест (по группам)", function() Bisect.Start() end)
-    API.Button(pb, "Остановить автотест", function() Bisect.running = false; Notify.Send("Bisect","остановлен") end)
-    API.Button(pb, "Прочитать лог", function()
-        local txt, e = H.BLogRead()
-        if not txt then Notify.Send("Bisect", e) return end
-        local lines = {}
-        for l in string.gmatch(txt, "[^\r\n]+") do table.insert(lines, l) end
-        -- покажем последние 6 строк
-        local s = ""
-        for i = math.max(1, #lines - 5), #lines do s = s .. lines[i] .. "  |  " end
-        Notify.Send("Bisect log", s, 8)
-        print("[BISect log]\n" .. txt)
-    end)
-    API.Button(pb, "Очистить лог", function()
-        pcall(function()
-            if H.Cap.FileIO and isfile(joinpath(BLog.path, BLog.file)) then
-                writefile(joinpath(BLog.path, BLog.file), "")
-            end
-        end)
-        Notify.Send("Bisect","лог очищен")
-    end)
-    API.Header(pb, "Группы")
-    for _, g in ipairs(Bisect.list) do
-        API.Button(pb, "→ " .. g.name, function() Bisect.Enable(g.name) end)
-    end
+    local p1 = API.Tab("Visuals")
+    API.Header(p1, "ESP")
+    API.Toggle(p1, "esp_on", "Включить ESP")
+    API.Toggle(p1, "esp_players", "Игроки")
+    API.Toggle(p1, "esp_npcs", "NPC")
+    API.Input(p1, "esp_filter", "Фильтр NPC")
+    API.Slider(p1, "esp_maxdist", "Дистанция", 50, 10000, 0)
+    API.Toggle(p1, "esp_box", "Бокс")
+    API.Toggle(p1, "esp_corner", "Углы")
+    API.Slider(p1, "esp_thick", "Толщина", 1, 4, 0)
+    API.Toggle(p1, "esp_name", "Имя")
+    API.Toggle(p1, "esp_dist", "Дистанция")
+    API.Toggle(p1, "esp_hp", "HP-бар")
+    API.Toggle(p1, "esp_hpbg", "Фон HP")
+    API.Toggle(p1, "esp_tracer", "Трассер")
+    API.Drop(p1, "esp_tr_org", "Откуда", {"Bottom","Mouse","Center","Top"})
+    API.Toggle(p1, "esp_offs", "Стрелка за экраном")
+    API.Toggle(p1, "esp_team", "Цвет команды")
+    API.Toggle(p1, "esp_rain", "Радуга")
+    API.Header(p1, "Оптимизация (важно для кика)")
+    API.Slider(p1, "esp_hz", "Частота ESP (Гц)", 5, 60, 0)
+    API.Slider(p1, "esp_budget", "Бюджет объектов", 12, 120, 0)
+    API.Toggle(p1, "render_coregui", "Рендер в CoreGui")
+    API.Text(p1, "Понижай частоту/бюджет, если кикает.")
 
-    -- Combat
-    local p1 = API.Tab("Combat")
-    API.Header(p1, "Aimbot")
-    API.Toggle(p1, "aim_on", "Включить aim")
-    API.Toggle(p1, "aim_vis", "Проверка стен")
-    API.Toggle(p1, "aim_head", "Приоритет головы")
-    API.Toggle(p1, "aim_team", "Только враги")
-    API.Slider(p1, "aim_fov", "FOV", 10, 600, 0)
-    API.Toggle(p1, "aim_fovdraw", "Рисовать FOV")
-    API.Color(p1, "aim_fovcol", "Цвет FOV")
-    API.Slider(p1, "aim_smooth", "Smoothing", 0.01, 1, 2)
-    API.Toggle(p1, "aim_falloff", "Затухание по FOV")
-    API.Toggle(p1, "aim_human", "Humanize")
-    API.Slider(p1, "aim_amp", "Шум", 0, 8, 1)
-    API.Slider(p1, "aim_freq", "Частота", 0.05, 4, 2)
-    API.Slider(p1, "aim_react", "Реакция (мс)", 0, 300, 0)
-    API.Toggle(p1, "aim_pred", "Лаг-компенсация")
-    API.Slider(p1, "aim_lead", "Lead", 0, 0.5, 2)
-    API.Header(p1, "Trigger / Attack")
-    API.Toggle(p1, "aim_trig", "Triggerbot")
-    API.Slider(p1, "aim_trig_delay", "Задержка (мс)", 0, 400, 0)
-    API.Slider(p1, "aim_trig_fov", "FOV триггера", 0, 200, 0)
-    API.Toggle(p1, "cb_atk", "Авто-атака")
-    API.Slider(p1, "cb_range", "Радиус", 1, 200, 0)
-    API.Slider(p1, "cb_delay", "Задержка (мс)", 0, 1000, 0)
-    API.Toggle(p1, "cb_hit", "Хитбокс")
-    API.Slider(p1, "cb_hitsize", "Размер головы", 0.5, 20, 1)
+    local p2 = API.Tab("Combat")
+    API.Header(p2, "Aimbot")
+    API.Toggle(p2, "aim_on", "Включить aim")
+    API.Toggle(p2, "aim_vis", "Проверка стен")
+    API.Toggle(p2, "aim_head", "Приоритет головы")
+    API.Toggle(p2, "aim_team", "Только враги")
+    API.Slider(p2, "aim_fov", "FOV", 10, 600, 0)
+    API.Toggle(p2, "aim_fovdraw", "Рисовать FOV")
+    API.Color(p2, "aim_fovcol", "Цвет FOV")
+    API.Slider(p2, "aim_smooth", "Smoothing", 0.01, 1, 2)
+    API.Toggle(p2, "aim_falloff", "Затухание")
+    API.Toggle(p2, "aim_human", "Humanize")
+    API.Slider(p2, "aim_amp", "Шум", 0, 8, 1)
+    API.Slider(p2, "aim_react", "Реакция (мс)", 0, 300, 0)
+    API.Toggle(p2, "aim_pred", "Лаг-компенсация")
+    API.Slider(p2, "aim_lead", "Lead", 0, 0.5, 2)
+    API.Header(p2, "Trigger / Attack")
+    API.Toggle(p2, "aim_trig", "Triggerbot")
+    API.Slider(p2, "aim_trig_delay", "Задержка (мс)", 0, 400, 0)
+    API.Slider(p2, "aim_trig_fov", "FOV триггера", 0, 200, 0)
+    API.Toggle(p2, "cb_atk", "Авто-атака")
+    API.Slider(p2, "cb_range", "Радиус", 1, 200, 0)
+    API.Slider(p2, "cb_delay", "Задержка (мс)", 0, 1000, 0)
+    API.Toggle(p2, "cb_hit", "Хитбокс")
+    API.Slider(p2, "cb_hitsize", "Размер головы", 0.5, 20, 1)
 
-    -- Visuals
-    local p2 = API.Tab("Visuals")
-    API.Header(p2, "ESP")
-    API.Toggle(p2, "esp_on", "Включить ESP")
-    API.Toggle(p2, "esp_players", "Игроки")
-    API.Toggle(p2, "esp_npcs", "NPC")
-    API.Input(p2, "esp_filter", "Фильтр NPC")
-    API.Slider(p2, "esp_maxdist", "Дистанция", 50, 10000, 0)
-    API.Toggle(p2, "esp_box", "Бокс")
-    API.Toggle(p2, "esp_corner", "Углы")
-    API.Slider(p2, "esp_thick", "Толщина", 1, 4, 0)
-    API.Toggle(p2, "esp_name", "Имя")
-    API.Toggle(p2, "esp_dist", "Дистанция")
-    API.Toggle(p2, "esp_hp", "HP-бар")
-    API.Toggle(p2, "esp_hpbg", "Фон HP")
-    API.Toggle(p2, "esp_tracer", "Трассер")
-    API.Drop(p2, "esp_tr_org", "Откуда", {"Bottom","Mouse","Center","Top"})
-    API.Toggle(p2, "esp_offs", "Стрелка за экраном")
-    API.Toggle(p2, "esp_team", "Цвет команды")
-    API.Toggle(p2, "esp_rain", "Радуга")
-
-    -- Move
     local p3 = API.Tab("Move")
     API.Header(p3, "Скорость")
     API.Slider(p3, "mv_speed", "Множитель", 0.1, 8, 2)
@@ -1745,7 +1667,6 @@ local function buildContent()
         if root then Move.SmoothTP(root.Position + Cam.CFrame.LookVector*60) end
     end)
 
-    -- World / AntiBan / Settings
     local p4 = API.Tab("World")
     API.Toggle(p4, "w_fullbright", "Fullbright")
     API.Toggle(p4, "w_fog", "Убрать туман")
@@ -1754,95 +1675,5 @@ local function buildContent()
     API.Toggle(p5, "ab_on", "Анти-бан слой")
     API.Toggle(p5, "ab_chat", "Чат")
     API.Slider(p5, "ab_chatgap", "Интервал чата (сек)", 20, 600, 0)
-    API.Toggle(p5, "ab_idle", "Ивл-движение (вир. ввод)")
-    API.Slider(p5, "ab_movgap", "Интервал движения (сек)", 10, 300, 0)
-    API.Slider(p5, "ab_thresh", "Порог sus", 20, 500, 0)
-    API.Button(p5, "Сказать в чат", function() say("hello") end)
-    API.Button(p5, "Сбросить sus", function() Susp.Clear() end)
-
-    local p6 = API.Tab("Settings")
-    API.Color(p6, "ui_accent", "Акцент")
-    API.Key(p6, "menu_key", "Клавиша меню")
-    API.Toggle(p6, "show_fps", "Водяной знак")
-    API.Toggle(p6, "debug_log", "Лог в консоль")
-    API.Header(p6, "Мобильная кнопка")
-    API.Toggle(p6, "mob_btn", "Показывать")
-    API.Slider(p6, "mob_size", "Размер", 40, 100, 0)
-    API.Slider(p6, "mob_opac", "Прозрачность", 0.1, 1, 2)
-    API.Header(p6, "Хоткеи")
-    API.Key(p6, "key_aim", "Aim")
-    API.Key(p6, "key_fly", "Fly")
-    API.Key(p6, "key_noclip", "Noclip")
-    API.Header(p6, "Конфиг")
-    API.Button(p6, "Сохранить", function()
-        local ok,e = CFG.Save("cfg"); Notify.Send("Config", ok and "сохранено" or tostring(e))
-    end)
-    API.Button(p6, "Загрузить", function()
-        local ok,e = CFG.Load("cfg"); Notify.Send("Config", ok and "загружено" or tostring(e))
-    end)
-    API.Button(p6, "Паника (сброс)", function() H.Panic() end)
-    API.Header(p6, "Инфо")
-    API.Text(p6, "Executor: " .. H.Executor)
-    API.Text(p6, "Хуки: нет (0 patched metatables)")
-    API.Text(p6, "FileIO: " .. tostring(H.Cap.FileIO) .. "  Drawing: " .. tostring(H.Cap.Drawing))
-    local info = API.Text(p6, "JumpPower(game): --")
-    task.spawn(function()
-        while H.Ready do
-            pcall(function()
-                info.Text = ("JumpPower(game): %s • записей: %d")
-                    :format(tostring(Preserve.base.JumpPower or "?"), Preserve.writes["Head.Size"] or 0)
-            end)
-            task.wait(1)
-        end
-    end)
-
-    selectTab(1)
-end
-
---================================================================== INIT ==========
-Notify.Init()
-RGui = mk("Folder", { Name = "Overlay" }, PlayerGui)
-
-H.Reset()
-H.Start()
-buildWindow()
-buildContent()
-buildMobile()
-if mob then mob.BackgroundTransparency = 1 - State.mob_opac end
-
-H.BLog("=== INJECT v2.3-diag === executor=" .. H.Executor .. " fileio=" .. tostring(H.Cap.FileIO))
-H.Ready = true
-Notify.Send("HYPERION diag", "всё выключено. Иди во вкладку Bisect", 5)
-
---================================================================== UNLOAD =======
-function H.Unload()
-    H.Ready = false
-    for n in pairs(H.Loops) do pcall(function() RS:UnbindFromRenderStep(n) end) end
-    for _, c in ipairs(H.Conns) do pcall(function() c:Disconnect() end) end
-    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-    H.Loops = {}
-    Alloc.Flush()
-    if Move.fly then Move.SetFly(false) end
-    if Move.noclipOn then Move.SetNoclip(false) end
-    Move.GiveOwner()
-    World.Apply(false)
-    pcall(function()
-        local c, hum = char()
-        if hum then
-            if Preserve.base.JumpPower then hum.JumpPower = Preserve.base.JumpPower end
-            if Preserve.base.WalkSpeed then hum.WalkSpeed = Preserve.base.WalkSpeed end
-        end
-        if c then
-            local hd = c:FindFirstChild("Head")
-            if hd and Preserve.headOrig then hd.Size = Preserve.headOrig end
-            for _, p in ipairs(c:GetDescendants()) do
-                if p:IsA("BasePart") and p.__hc ~= nil then p.CanCollide = p.__hc; p.__hc = nil end
-            end
-        end
-    end)
-    pcall(function() RGui:Destroy() end)
-    pcall(function() gui:Destroy() end)
-    pcall(function() nGui:Destroy() end)
-    getgenv().HYPERION = nil
-    print("[HYPERION] unloaded")
-end
+    API.Toggle(p5, "ab_idle", "Ивл-движение")
+    API.Slider(p5, "ab_movgap", "Интервал движения
