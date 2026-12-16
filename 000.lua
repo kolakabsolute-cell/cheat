@@ -1,9 +1,9 @@
---[[ HYP v3.8 - task.wait loop, GUI at 25s ]]
+--[[ HYP v3.9 - Heartbeat, всё остальное на 45s ]]
 if type(getgenv) ~= "function" then return error("executor nuzhen") end
 if getgenv().HYPERION and HYPERION.Unload then pcall(HYPERION.Unload) end
 
-local SAFE  = false
-local QUIET = 25      -- GUI создаём только на этой секунде
+local SAFE  = true    -- обвязка выключена ( isolates цикл )
+local QUIET = 45      -- всё остальное включается на этой секунде
 
 local PL  = game:GetService("Players")
 local RS  = game:GetService("RunService")
@@ -17,7 +17,7 @@ local LP  = PL.LocalPlayer
 local Cam = WS.CurrentCamera
 local PG  = LP:WaitForChild("PlayerGui")
 
-local HY = { Ver = "3.8", Ready = false, Conns = {}, Mods = {} }
+local HY = { Ver = "3.9", Ready = false, Conns = {}, Mods = {} }
 getgenv().HYPERION = HY
 getgenv().HY = HY
 
@@ -43,41 +43,33 @@ function HY:conn(sig, fn)
 end
 
 local master = {}
+local booted = false
+HY.IsBooted = function() return booted end
+
+-- Единственное, что происходит при инжекте: Heartbeat-цикл.
+-- Пока booted == false - он делает ничего.
 local running = true
+table.insert(HY.Conns, RS.Heartbeat:Connect(function(dt)
+    if not booted then return end
+    for k, t in pairs(master) do
+        t.acc = t.acc + dt
+        if t.acc >= t.dt then
+            t.acc = 0
+            local ok, e = pcall(t.fn, dt)
+            if not ok then
+                t.err = t.err + 1
+                if t.err >= 40 then
+                    master[k] = nil
+                    warn("[HY] "..k..": "..tostring(e))
+                end
+            elseif t.err > 0 then t.err = t.err - 1 end
+        end
+    end
+end))
 
 function HY:task(name, dt, fn)
     master[name] = { dt = dt, acc = 0, fn = fn, err = 0 }
 end
-
--- Цикл на task.wait: ни BindToRenderStep, ни Heartbeat-коннекта.
--- Это единственное, что не палится ни одним из проверенных способов.
-task.spawn(function()
-    local last = os.clock()
-    local bootedLocal = false
-    HY.Booted = function() return bootedLocal end
-    while running do
-        local now = os.clock()
-        local dt = now - last
-        last = now
-        if bootedLocal then
-            for k, t in pairs(master) do
-                t.acc = t.acc + dt
-                if t.acc >= t.dt then
-                    t.acc = 0
-                    local ok, e = pcall(t.fn, dt)
-                    if not ok then
-                        t.err = t.err + 1
-                        if t.err >= 40 then
-                            master[k] = nil
-                            warn("[HY] "..k..": "..tostring(e))
-                        end
-                    elseif t.err > 0 then t.err = t.err - 1 end
-                end
-            end
-        end
-        task.wait()
-    end
-end)
 
 --==================== STATE ===================
 local S = {}
@@ -786,6 +778,8 @@ end
 local WALK={Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D}
 
 --==================== TASKS ===================
+local Vis={fr=0,fps=60,espAcc=0}
+
 HY:task("master",0,function(dt)
     local busy=false
 
@@ -840,7 +834,7 @@ HY:task("master",0,function(dt)
         else Mv.setFly(false) end
     end
 
-    if S.esp_on or (S.aim_fovdraw and (S.aim_on or S.trig_on)) or (S.fps_on and not SAFE) then
+    if S.esp_on or (S.aim_fovdraw and (S.aim_on or S.trig_on)) then
         Vis.espAcc=Vis.espAcc+dt
         if Vis.espAcc>=1/math.max(S.esp_hz,5) then
             Vis.espAcc=0
@@ -850,12 +844,6 @@ HY:task("master",0,function(dt)
                 local loc=UIS:GetMouseLocation()
                 if o then o:set({Position=Vector2.new(loc.X,loc.Y),Radius=S.aim_fov,
                     Color=S.acc,Thickness=1,Filled=false,NumSides=64,Visible=true}) end
-            end
-            if S.fps_on and not SAFE then
-                Sus.tick(dt)
-                local o=Pool.get("Text")
-                if o then o:set({Text="HY "..tostring(Vis.fps).."fps sus "..Sus.score(),
-                    Position=Vector2.new(12,14),Color=S.acc,Size=13,Visible=true}) end
             end
             busy=true
         end
@@ -926,12 +914,6 @@ HY:task("slow",0.5,function()
     end
 end)
 
-if not SAFE then
-    HY:task("fps",1,function() Vis.fps=Vis.fr Vis.fr=0 end)
-    -- счётчик кадров внутри цикла, без отдельного коннекта
-    table.insert(HY.Conns, RS.RenderStepped:Connect(function() Vis.fr=Vis.fr+1 end))
-end
-
 --==================== TABS =====================
 local TABS={
  {n="ESP",i={
@@ -985,246 +967,4 @@ function HY.BuildMenu()
         BackgroundColor3=TH.bg,BorderSizePixel=0},gui)
     cor(win,8) stk(win,TH.ln,1)
 
-    local head=mk("Frame",{Size=UDim2.new(1,0,0,34),BackgroundColor3=TH.bg2,BorderSizePixel=0},win)
-    cor(head,8)
-    mk("TextLabel",{BackgroundTransparency=1,Position=UDim2.new(0,12,0,0),
-        Size=UDim2.new(1,-50,1,0),Font=Enum.Font.GothamBlack,TextSize=15,
-        TextColor3=TH.tx,TextXAlignment=Enum.TextXAlignment.Left,Text="HYP v"..HY.Ver},head)
-    local cb=mk("TextButton",{AnchorPoint=Vector2.new(1,0.5),Position=UDim2.new(1,-8,0.5,0),
-        Size=UDim2.fromOffset(26,24),BackgroundColor3=TH.bg3,BorderSizePixel=0,Text="X",
-        Font=Enum.Font.GothamBold,TextSize=13,TextColor3=TH.sub,AutoButtonColor=false},head)
-    cor(cb,4)
-    table.insert(wconns,cb.Activated:Connect(function() if win then win.Visible=false end end))
-
-    local side=mk("Frame",{Position=UDim2.new(0,0,0,34),Size=UDim2.new(0,78,1,-34),
-        BackgroundColor3=TH.bg2,BorderSizePixel=0},win)
-    mk("UIListLayout",{Padding=UDim.new(0,4),SortOrder=Enum.SortOrder.LayoutOrder},side)
-    local sdp=Instance.new("UIPadding",side)
-    sdp.PaddingTop=UDim.new(0,8) sdp.PaddingBottom=UDim.new(0,8)
-    sdp.PaddingLeft=UDim.new(0,6) sdp.PaddingRight=UDim.new(0,6)
-
-    local content=mk("Frame",{Position=UDim2.new(0,78,0,34),Size=UDim2.new(1,-78,1,-34),
-        BackgroundTransparency=1},win)
-    local cdp=Instance.new("UIPadding",content)
-    cdp.PaddingTop=UDim.new(0,8) cdp.PaddingBottom=UDim.new(0,8)
-    cdp.PaddingLeft=UDim.new(0,8) cdp.PaddingRight=UDim.new(0,8)
-
-    tabs={} pages={}
-    selectTab=function(idx)
-        for i,t in ipairs(tabs) do
-            t.b.BackgroundColor3=(i==idx) and TH.bg3 or TH.bg2
-            t.b.TextColor3=(i==idx) and TH.tx or TH.sub
-        end
-        for i,p in ipairs(pages) do p.Visible=(i==idx) end
-    end
-
-    for ti,td in ipairs(TABS) do
-        local tb=mk("TextButton",{Size=UDim2.new(1,0,0,ROW-8),BackgroundColor3=TH.bg2,
-            BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=11,TextColor3=TH.sub,
-            Text=td.n,AutoButtonColor=false,LayoutOrder=ti},side)
-        cor(tb,4)
-        local pg=mk("ScrollingFrame",{BackgroundTransparency=1,Size=UDim2.new(1,0,1,0),
-            BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=S.acc,
-            CanvasSize=UDim2.new(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
-            Visible=false},content)
-        mk("UIListLayout",{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder},pg)
-        tabs[#tabs+1]={b=tb} pages[#pages+1]=pg
-        table.insert(wconns,tb.Activated:Connect(function() selectTab(ti) end))
-
-        local ord=0
-        for _,it in ipairs(td.i) do
-            ord=ord+1
-            local rend
-            if it[1]=="b" then rend=wToggle(pg,it[2],it[3],ord)
-            else rend=wSlider(pg,it[2],it[3],it[4],it[5],it[6],ord) end
-            WReg[it[2]]={w=rend}
-        end
-        if ti==1 then
-            ord=ord+1
-            wButton(pg,"Skinut vse",ord,function()
-                if Mv.fly then Mv.setFly(false) end
-                if Mv.clip then Mv.setClip(false) end
-                Mv.giveOwner() Wd.apply(false) Pr.capture()
-                notify("Reset","vse skinuto")
-            end)
-        end
-    end
-    selectTab(1)
-
-    local drag,ds,dp
-    table.insert(wconns,head.InputBegan:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1
-        or i.UserInputType==Enum.UserInputType.Touch then
-            drag=true ds=i.Position dp=win.Position
-        end
-    end))
-    table.insert(wconns,UIS.InputChanged:Connect(function(i)
-        if drag and (i.UserInputType==Enum.UserInputType.MouseMovement
-        or i.UserInputType==Enum.UserInputType.Touch) then
-            local d=i.Position-ds
-            if win then win.Position=UDim2.new(dp.X.Scale,dp.X.Offset+d.X,dp.Y.Scale,dp.Y.Offset+d.Y) end
-        end
-    end))
-    table.insert(wconns,UIS.InputEnded:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1
-        or i.UserInputType==Enum.UserInputType.Touch then drag=false end
-    end))
-end
-
---==================== MOBILE BUTTON ============
-local function buildMobBtn()
-    local vs=Cam.ViewportSize
-    local sz=58
-    if not gui then gui=newGui("HY_M") end
-    mob=mk("TextButton",{Active=true,AutoButtonColor=false,Size=UDim2.fromOffset(sz,sz),
-        Position=UDim2.fromOffset(vs.X-sz-14,vs.Y*0.38),
-        BackgroundColor3=TH.bg2,BorderSizePixel=0,Text="",ZIndex=999},gui)
-    cor(mob,math.floor(sz/2))
-    stk(mob,S.acc,2)
-    mk("TextLabel",{BackgroundTransparency=1,Size=UDim2.new(1,0,1,0),
-        Font=Enum.Font.GothamBlack,TextSize=26,Text="\226\137\132",
-        TextColor3=TH.tx,ZIndex=1000},mob)
-
-    pad=mk("Frame",{Visible=false,AnchorPoint=Vector2.new(1,1),
-        Position=UDim2.new(1,-10,1,-10),Size=UDim2.fromOffset(52,108),
-        BackgroundColor3=TH.bg2,BorderSizePixel=0,ZIndex=998},gui)
-    cor(pad,10) stk(pad,TH.ln,1)
-
-    local function padBtn(txt,y,fn)
-        local b=mk("TextButton",{Size=UDim2.new(1,-12,0,44),Position=UDim2.new(0,6,0,y),
-            BackgroundColor3=TH.bg3,BorderSizePixel=0,Text=txt,Font=Enum.Font.GothamBlack,
-            TextSize=20,TextColor3=TH.tx,AutoButtonColor=false,ZIndex=999},pad)
-        cor(b,8)
-        table.insert(wconns,b.Activated:Connect(function() fn(1) end))
-        table.insert(wconns,b.InputEnded:Connect(function(i)
-            if i.UserInputType==Enum.UserInputType.Touch
-            or i.UserInputType==Enum.UserInputType.MouseButton1 then fn(0) end
-        end))
-    end
-    padBtn("+",6,function(v) Mv.vert=v end)
-    padBtn("-",58,function(v) Mv.vert=-v end)
-
-    local moved,dragging=false,false
-    local startPos,startOff=nil,nil
-    table.insert(wconns,mob.Activated:Connect(function()
-        if moved then moved=false return end
-        HY.BuildMenu()
-        if win then win.Visible=not win.Visible end
-    end))
-    table.insert(wconns,mob.InputBegan:Connect(function(i)
-        if i.UserInputType~=Enum.UserInputType.Touch
-        and i.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-        dragging=true moved=false
-        startPos=i.Position startOff=mob.Position
-    end))
-    table.insert(wconns,UIS.InputChanged:Connect(function(i)
-        if not dragging then return end
-        if i.UserInputType~=Enum.UserInputType.Touch
-        and i.UserInputType~=Enum.UserInputType.MouseMovement then return end
-        local d=i.Position-startPos
-        if d.Magnitude>8 then moved=true end
-        local v=Cam.ViewportSize
-        local s2=mob.AbsoluteSize
-        mob.Position=UDim2.fromOffset(
-            M.c(startOff.X.Offset+d.X,6,math.max(6,v.X-s2.X-6)),
-            M.c(startOff.Y.Offset+d.Y,6,math.max(6,v.Y-s2.Y-6)))
-    end))
-    table.insert(wconns,UIS.InputEnded:Connect(function(i)
-        if i.UserInputType~=Enum.UserInputType.Touch
-        and i.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-        dragging=false
-    end))
-
-    HY.Menu=function(state)
-        HY.BuildMenu()
-        if state==nil then if win then win.Visible=not win.Visible end
-        elseif win then win.Visible=state end
-    end
-end
-
---==================== BINDS ====================
-HY.Bind("mv_fly",function(v) Mv.setFly(v) end)
-HY.Bind("w_bright",function(v) Wd.apply(v) end)
-HY.Bind("w_fog",function(v)
-    if v then Lit.FogEnd=300 elseif Wd.sv then Lit.FogEnd=Wd.sv.f end
-end)
-HY.Bind("rend_core",function() HY.ReparentRender() end)
-HY.Bind("mob_btn",function(v)
-    if mob then mob.Visible=v end
-    if pad then pad.Visible = v and Mv.fly and MOB end
-end)
-
---==================== BOOT =====================
--- Ни BindToRenderStep, ни Heartbeat-цикла. Только task.spawn + task.wait.
--- GUI и подписки - через QUIET секунд.
-local booted = false
-HY.IsBooted = function() return booted end
-
-task.delay(QUIET, function()
-    Pr.capture()
-
-    HY:conn(LP.CharacterAdded,function(c)
-        Pr.ready=false
-        task.delay(0.6,function()
-            local h=c:FindFirstChildOfClass("Humanoid")
-            if h then Pr.jp=h.JumpPower Pr.ws=h.WalkSpeed Pr.ready=true end
-            local hd=c:FindFirstChild("Head")
-            if hd then Pr.head=hd.Size end
-            Mv.safe=nil
-            if Mv.fly then Mv.setFly(false) task.wait(0.1) Mv.setFly(true) end
-        end)
-    end)
-
-    table.insert(wconns,UIS.InputBegan:Connect(function(i,gp)
-        if gp or AB.inj then return end
-        if i.KeyCode==Enum.KeyCode.K then
-            HY.Set("aim_on",not S.aim_on) notify("AIM",S.aim_on and "on" or "off",1)
-        elseif i.KeyCode==Enum.KeyCode.F then
-            HY.Set("mv_fly",not S.mv_fly) notify("FLY",S.mv_fly and "on" or "off",1)
-        elseif i.KeyCode==Enum.KeyCode.X then
-            HY.Set("mv_noclip",not S.mv_noclip) notify("CLIP",S.mv_noclip and "on" or "off",1)
-        elseif i.KeyCode==Enum.KeyCode.T then
-            HY.Set("trig_on",not S.trig_on) notify("TRIG",S.trig_on and "on" or "off",1)
-        elseif i.KeyCode==Enum.KeyCode.E then
-            HY.Set("esp_on",not S.esp_on) notify("ESP",S.esp_on and "on" or "off",1)
-        end
-    end))
-
-    buildMobBtn()
-    booted = true
-    notify("HYP "..HY.Ver, "gotov", 3)
-end)
-
-task.delay(QUIET + 5, function() ESP.started = true end)
-
-HY.Ready = true
-
---==================== UNLOAD ===================
-function HY.Unload()
-    HY.Ready=false
-    running=false
-    booted=false
-    for _,c in ipairs(HY.Conns) do pcall(function() c:Disconnect() end) end
-    for _,c in ipairs(wconns) do pcall(function() c:Disconnect() end) end
-    master={}
-    Pool.flush()
-    if Mv.fly then Mv.setFly(false) end
-    if Mv.clip then Mv.setClip(false) end
-    Mv.giveOwner()
-    Wd.apply(false)
-    local c,h=getChar()
-    if h then
-        if Pr.jp then h.JumpPower=Pr.jp end
-        if Pr.ws then h.WalkSpeed=Pr.ws end
-    end
-    if c and Pr.head then
-        local hd=c:FindFirstChild("Head")
-        if hd then hd.Size=Pr.head end
-    end
-    pcall(function() if RGui then RGui:Destroy() end end)
-    pcall(function() if gui then gui:Destroy() end end)
-    pcall(function() if nG then nG:Destroy() end end)
-    getgenv().HYPERION=nil
-    getgenv().HY=nil
-    print("[HY] unloaded")
-end
+    local head=mk("Frame",{Size=UDim2
