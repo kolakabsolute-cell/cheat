@@ -1,46 +1,92 @@
-local ok,t=pcall(readfile,"ps99_scan.txt")
-if not ok then print("нет ps99_scan.txt — сначала запусти сканер") return end
-local L={} for x in t:gmatch("[^\r\n]+") do L[#L+1]=x end
-local PER,N=18,math.ceil(#L/PER)
-local pg=1
-print("строк: "..#L.."  страниц: "..N)
-local G=game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
-if G:FindFirstChild("PAGER") then G.PAGER:Destroy() end
-local s=Instance.new("ScreenGui") s.Name="PAGER" s.DisplayOrder=9999 s.Parent=G
+local RS=game:GetService("ReplicatedStorage")
+local LP=game:GetService("Players").LocalPlayer
+local PG=LP:WaitForChild("PlayerGui")
+
+local L={}
+local function A(s)
+	L[#L+1]=tostring(s)
+	print(s)
+end
+
+if PG:FindFirstChild("ES") then PG.ES:Destroy() end
+local s=Instance.new("ScreenGui")
+s.Name="ES" s.DisplayOrder=9999 s.Parent=PG
 local f=Instance.new("Frame")
-f.Size=UDim2.new(0,340,0,360) f.Position=UDim2.new(0.5,-170,0.5,-180)
-f.BackgroundColor3=Color3.new(0.05,0.05,0.07) f.Active=true f.Draggable=true f.Parent=s
+f.Size=UDim2.new(0,330,0,320) f.Position=UDim2.new(0.5,-165,0.2,0)
+f.BackgroundColor3=Color3.new(0.06,0.06,0.08)
+f.Active=true f.Draggable=true f.Parent=s
 Instance.new("UICorner",f).CornerRadius=UDim.new(0,8)
-local lab=Instance.new("TextLabel")
-lab.Size=UDim2.new(1,-12,1,-42) lab.Position=UDim2.new(0,6,0,6)
-lab.BackgroundTransparency=1 lab.TextColor3=Color3.fromRGB(205,240,220)
-lab.Font=Enum.Font.Code lab.TextSize=11 lab.TextWrapped=true
-lab.TextYAlignment=Enum.TextYAlignment.Top lab.TextXAlignment=Enum.TextXAlignment.Left lab.Parent=f
-local bar=Instance.new("Frame")
-bar.Size=UDim2.new(1,-12,0,30) bar.Position=UDim2.new(0,6,1,-34)
-bar.BackgroundTransparency=1 bar.Parent=f
-local lay=Instance.new("UIListLayout")
-lay.FillDirection=Enum.FillDirection.Horizontal lay.Padding=UDim.new(0,4) lay.Parent=bar
-local function mk(tx,cb)
-	local b=Instance.new("TextButton")
-	b.Size=UDim2.new(0,76,1,0) b.BackgroundColor3=Color3.fromRGB(30,34,44)
-	b.Text=tx b.TextColor3=Color3.new(1,1,1) b.Font=Enum.Font.Gotham b.TextSize=12
-	b.BorderSizePixel=0 b.Parent=bar
-	Instance.new("UICorner",b).CornerRadius=UDim.new(0,5)
-	b.MouseButton1Click:Connect(cb) return b
+
+local b=Instance.new("TextButton")
+b.Size=UDim2.new(1,-12,0,30) b.Position=UDim2.new(0,6,0,6)
+b.BackgroundColor3=Color3.fromRGB(40,130,90)
+b.Text="ЗАПУСТИТЬ" b.TextColor3=Color3.new(1,1,1)
+b.Font=Enum.Font.GothamBold b.TextSize=14 b.BorderSizePixel=0 b.Parent=f
+
+local t=Instance.new("TextBox")
+t.Size=UDim2.new(1,-12,1,-44) t.Position=UDim2.new(0,6,0,42)
+t.BackgroundColor3=Color3.new(0.1,0.1,0.12) t.BorderSizePixel=0
+t.Text="" t.TextColor3=Color3.fromRGB(200,240,215)
+t.Font=Enum.Font.Code t.TextSize=11 t.TextWrapped=true
+t.ClearTextOnFocus=false
+t.TextXAlignment=Enum.TextXAlignment.Left
+t.TextYAlignment=Enum.TextYAlignment.Top t.Parent=f
+
+local M={}
+for _,d in RS.Network:GetDescendants() do
+	if d.ClassName:find("Remote") then M[d.Name]=d end
 end
-local function slice()
-	local a=(pg-1)*PER+1 b=math.min(a+PER-1,#L)
-	local o={} for i=a,b do o[#o+1]=L[i] end
-	return table.concat(o,"\n")
+
+local function F(v)
+	if typeof(v)=="table" then
+		local p={}
+		for i=1,math.min(#v,2) do p[#p+1]=tostring(v[i]) end
+		return "{#"..#v.." "..table.concat(p,",").."}"
+	end
+	return tostring(v)
 end
-local inf
-local function draw() lab.Text=slice() inf.Text=pg.."/"..N end
-inf=mk("1/"..N,function() end)
-mk("< PREV",function() if pg>1 then pg-=1 draw() end end)
-mk("NEXT >",function() if pg<N then pg+=1 draw() end end)
-mk("COPY",function()
-	if setclipboard then pcall(setclipboard,slice()) end
+
+local function T(name,...)
+	local r=M[name]
+	if not r then A("X "..name) return end
+	local a={...}
+	local z={pcall(function()
+		if r:IsA("RemoteEvent") then return r:FireServer(table.unpack(a))
+		else return r:InvokeServer(table.unpack(a)) end
+	end)}
+	if z[1] then
+		local o={}
+		for i=2,#z do o[#o+1]=F(z[i]) end
+		A("OK "..name.." -> "..(#o>0 and table.concat(o," ") or "void"))
+		return z[2]
+	end
+	A("ER "..name.." -> "..tostring(z[2]):sub(1,50))
+end
+
+b.MouseButton1Click:Connect(function()
+	L={}
+	T("CustomEggs_Get")
+	T("Farming_GetEggs")
+	T("Index: Request Hatch Count")
+	T("Eggs_RequestPurchase","Wooden Egg")
+	T("Eggs_RequestPurchase",1)
+	T("Eggs_RequestPurchase","Wooden Egg",10)
+	T("CustomEggs_Hatch","Wooden Egg")
+	T("PromoCodes: Redeem","TOXIC")
+	T("Pets_GetEquipped")
+	T("AutoHatch_Toggle")
+	for _,g in PG:GetDescendants() do
+		if (g:IsA("TextLabel") or g:IsA("TextBox")) and g.Visible then
+			local n=(g.Name..g.Parent.Name):lower()
+			if (n:find("diamond") or n:find("coin")) then
+				local v=tonumber(tostring(g.Text):gsub("%D",""))
+				if v and v>=100 then A("GUI "..g.Name.."="..g.Text) end
+			end
+		end
+	end
+	t.Text=table.concat(L,"\n")
+	if setclipboard then pcall(setclipboard,t.Text) end
+	pcall(function() writefile("es.txt",t.Text) end)
 end)
-draw()
-print("PAGER готов. Листай > и жми COPY на каждой странице")
+
+A("нажми ЗАПУСТИТЬ")
