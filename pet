@@ -1,0 +1,18 @@
+local RS = game:GetService("ReplicatedStorage")
+
+local function dump(parent, depth, maxDepth)
+    depth = depth or 0
+    maxDepth = maxDepth or 2
+    if depth > maxDepth then return end
+    for _, c in parent:GetChildren() do
+        print(string.rep("  ", depth) .. c.Name .. " [" .. c.ClassName .. "]")
+        if c:IsA("Folder") or c:IsA("ModuleScript") then
+            pcall(dump, c, depth + 1, maxDepth)
+        end
+    end
+end
+
+print("=== NETWORK ===")
+pcall(dump, RS:WaitForChild("Network"), 0, 3)
+print("=== __DIRECTORY ===")
+pcall(dump, RS:WaitForChild("__DIRECTORY"), 0, 2)
