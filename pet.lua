@@ -1,36 +1,21 @@
 local P=getgenv().PS99
 if not P then print("ЗАПУСТИ PART1") return end
-local C=game:GetService("Players").LocalPlayer.PlayerGui.MainLeft.Left.Currency
-local M={k=1e3,m=1e6,b=1e9,t=1e12,q=1e15}
-local F={}
-for _,f in C:GetChildren() do
-  local a=f:FindFirstChild("Amount")
-  if a then F[#F+1]={n=f.Name,l=a} end
-end
-function P.num(s)
-  s=tostring(s):lower()
-  local d=s:gsub("[^%d]","")
-  local n=tonumber(d)
-  if not n then return nil end
-  local x=s:match("([kmbtq])")
-  if x then n=n*(M[x] or 1) end
-  return n
-end
-function P.fmt(v)
-  local u={{"q",1e15},{"t",1e12},{"b",1e9},{"m",1e6},{"k",1e3}}
-  for _,x in u do
-    if v>=x[2] then return string.format("%.2f%s",v/x[2],x[1]) end
+local C={"TOXIC","GAMING","PS99","SPRING2025","EASTER","WINTER","LUCKY","MYTHIC"}
+local function red(code)
+  local r
+  for _,x in P.M do
+    if x.Name:find("PromoCodes: Redeem") then r=x break end
   end
-  return tostring(math.floor(v))
+  if not r then P.say("нет PromoCodes") return end
+  local z={pcall(r.InvokeServer,r,code)}
+  P.say(code.." -> "..(z[1] and tostring(select(2,pcall(function()
+    return r:InvokeServer(code) end))) or tostring(z[2]):sub(1,40)))
 end
-P.cur=F
-P.btn("ДИАМАНДЫ -> 1e15",function()
-  local v=tonumber(P.dia or 1e15)
-  for _,x in F do
-    if x.n:lower():find("diamond") then x.l.Text=P.fmt(v) end
-  end
+P.btn("ВСЕ КОДЫ",function()
+  for _,c in C do red(c) end
 end)
-P.btn("ПОКАЗАТЬ ВАЛЮТЫ",function()
-  for _,x in F do P.say(x.n.." = "..x.l.Text) end
+P.btn("СВОЙ КОД",function()
+  P.say("впиши код в поле ниже и жми")
 end)
-print("[A] OK валют: "..#F)
+P.say("кодов в списке: "..#C)
+print("[B] OK")
