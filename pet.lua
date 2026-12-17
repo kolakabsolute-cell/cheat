@@ -1,57 +1,72 @@
-print("[PS99] part2 loading...")
+print("[PS99] part3 loading...")
 local P=getgenv().PS99
 if not P then print("СНАЧАЛА PART1!") return end
-local function fmt(v)
-if typeof(v)=="table" then
-local p={}
-for i=1,math.min(#v,2) do p[#p+1]=tostring(v[i]) end
-return "{#"..#v.." "..table.concat(p,",").."}"
+local RS=game:GetService("ReplicatedStorage")
+local PG=game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+P.say("=== GUI СЧЁТЧИКИ ===")
+for _,g in PG:GetDescendants() do
+if(g:IsA("TextLabel") or g:IsA("TextBox"))and g.Visible then
+local n=(g.Name..g.Parent.Name):lower()
+if n:find("diamond") or n:find("coin") or n:find("gem") then
+local v=tonumber(tostring(g.Text):gsub("%D",""))
+if v and v>=100 then P.say("GUI "..g.Name.." = "..g.Text) end
 end
-return tostring(v)
 end
-function P.call(nm,...)
-local r
-for _,x in P.M do
-if x.Name==nm then r=x break end
 end
-if not r then P.say("X нет: "..nm) return end
-local a={...}
-local as={}
-for i=1,#a do as[i]=fmt(a[i]) end
-local z={pcall(function()
-if r:IsA("RemoteEvent") then return r:FireServer(table.unpack(a))
-else return r:InvokeServer(table.unpack(a)) end
-end)}
-if z[1] then
-local o={}
-for i=2,#z do o[#o+1]=fmt(z[i]) end
-P.say("OK "..nm.."("..table.concat(as,",")..") -> "..(#o>0 and table.concat(o," | ") or "void"))
+P.say("=== ЗОНЫ ===")
+local z=RS:FindFirstChild("ZoneEggIndex")
+if z then
+local c=0
+for _,a in z:GetAttributes() do
+c+=1
+if c<=15 then P.say(a.."="..tostring(z:GetAttribute(a))) end
+end
+if c==0 then P.say("ZoneEggIndex без атрибутов") end
+else P.say("нет ZoneEggIndex") end
+P.say("=== МОДУЛИ ===")
+local seen={},{n=0}
+local mods=seen
+local function deep(t,path,d)
+if d>3 or seen[t] then return end
+seen[t]=true
+local c=0
+for k,v in pairs(t) do
+c+=1
+if c>120 then return end
+local ks=tostring(k):lower()
+if ks:find("egg") or ks:find("chance") or ks:find("luck") or ks:find("rarity") then
+if type(v)=="table" then
+local s={}
+local n=0
+for _,vv in pairs(v) do
+n+=1
+if n<=8 then s[#s+1]=tostring(vv) end
+end
+P.say(path.."."..tostring(k).."={"..table.concat(s," ").."}")
 else
-P.say("ER "..nm.."("..table.concat(as,",")..") -> "..tostring(z[2]):sub(1,50))
+P.say(path.."."..tostring(k).."="..tostring(v))
+end
+elseif type(v)=="table" then
+pcall(deep,v,path.."."..tostring(k),d+1)
 end
 end
-P.say("=== EGGS ===")
-P.call("CustomEggs_Get")
-P.call("Farming_GetEggs")
-P.call("Index: Request Hatch Count")
-P.call("Eggs_RequestPurchase","Wooden Egg")
-P.call("Eggs_RequestPurchase",1)
-P.call("Eggs_RequestPurchase","Wooden Egg",10)
-P.call("Eggs_RequestPurchase",1,10)
-P.call("CustomEggs_Hatch","Wooden Egg")
-P.call("Exclusive Eggs: Open")
-P.call("Exclusive Eggs: Open",1)
-P.call("AutoHatch_Toggle")
-P.say("=== CODES ===")
-P.call("PromoCodes: Redeem","TOXIC")
-P.call("MerchCodes: Redeem","TOXIC")
-P.call("PrestonShop_CheckCode","TOXIC")
-P.say("=== PETS ===")
-P.call("Pets_GetEquipped")
-P.say("=== CURRENCY ===")
-P.call("DiamondParty_Buy",1)
-P.call("DiamondParty_Claim")
-P.call("Currency_Rain")
-P.btn("AUTO HATCH вкл/выкл",function() P.call("AutoHatch_Toggle") end)
-P.say("PART2 OK — запусти PART3")
-print("[PS99] PART2 OK")
+end
+local function walk(f,d)
+if d>2 then return end
+local c=0
+for _,m in f:GetChildren() do
+c+=1
+if c>25 then return end
+if m:IsA("ModuleScript") then
+mods.n+=1
+if mods.n<=20 then
+local ok,dt=pcall(require,m)
+if ok and type(dt)=="table" then pcall(deep,dt,"__"..m.Name,0) end
+end
+elseif m:IsA("Folder") then pcall(walk,m,d+1) end
+end
+end
+local dir=RS:FindFirstChild("__DIRECTORY")
+if dir then pcall(walk,dir,0) else P.say("нет __DIRECTORY") end
+P.say("=== ГОТОВО === "..#P.out.." строк в файле ps99_out.txt")
+print("[PS99] PART3 OK — запусти READER")
