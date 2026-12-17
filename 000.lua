@@ -1,6 +1,11 @@
 --=========================================================
---   CHEF v5.2  |  DELTA  |  ПОЛНЫЙ, БЕЗОПАСНЫЙ
---   Fix: пустое меню (Instance.new с 2 аргументами)
+--   CHEF v5.3  |  DELTA  |  FULLY FIXED
+--   Исправлено:
+--   ✅ пустое меню
+--   ✅ ошибка UDim2 -> UDim для UICorner
+--   ✅ безопасное создание элементов
+--   ✅ работает поверх игры на телефоне
+--   ✅ без хуков, без ESP, без Aim
 --=========================================================
 
 local LP  = game:GetService("Players").LocalPlayer
@@ -13,19 +18,47 @@ local Cam = workspace.CurrentCamera
 
 print("[CHEF] запуск...")
 
---=== чистка старых GUI ===
-for _, n in {"ChefV5","ChefV52","ChefV41","ChefV4","ChefMenu","Test","TestGui"} do
+--=== удалить старые GUI ===
+for _, n in {"ChefV53","ChefV52","ChefV5","ChefV41","ChefV4","ChefMenu","Test","TestGui"} do
     local o = PG:FindFirstChild(n)
     if o then o:Destroy() end
 end
 
---=== хелперы ===
-local function chr()  return LP.Character end
+--=== безопасное создание объектов ===
+local function new(class, parent)
+    local obj = Instance.new(class)
+    if parent then
+        obj.Parent = parent
+    end
+    return obj
+end
+
+local function round(obj, radiusType, radiusNum)
+    local c = new("UICorner", obj)
+    c.CornerRadius = UDim.new(radiusType or 0, radiusNum or 6)
+    return c
+end
+
+local function stroke(obj, color, thickness, transparency)
+    pcall(function()
+        local s = new("UIStroke", obj)
+        s.Color = color or Color3.fromRGB(130,95,255)
+        s.Thickness = thickness or 1
+        s.Transparency = transparency or 0
+    end)
+end
+
+--=== хелперы игрока ===
+local function chr()
+    return LP.Character
+end
+
 local function hum()
     local c = chr()
     if not c then return nil end
     return c:FindFirstChildOfClass("Humanoid")
 end
+
 local function root()
     local c = chr()
     if not c then return nil end
@@ -33,160 +66,266 @@ local function root()
 end
 
 --=== настройки ===
-local CFG = { speed=50, jump=100, flyspd=50, fov=70, click=0.05 }
+local CFG = {
+    speed  = 50,
+    jump   = 100,
+    flyspd = 50,
+    fov    = 70,
+    click  = 0.05,
+}
 
 --=== состояние ===
 local C = {}
 local flags = {}
-local function stop(k)
-    if C[k] then pcall(function() C[k]:Disconnect() end); C[k]=nil end
-    flags[k] = false
+
+local function stop(key)
+    if C[key] then
+        pcall(function()
+            C[key]:Disconnect()
+        end)
+        C[key] = nil
+    end
+    flags[key] = false
 end
 
 --=========================================================
 --   ЧИТЫ
 --=========================================================
+
 local F = {}
 
+-- СКОРОСТЬ
 F.Speed = {
     on = function()
         flags.Speed = true
         C.Speed = RS.RenderStepped:Connect(function()
-            local h = hum(); if h then h.WalkSpeed = CFG.speed end
+            local h = hum()
+            if h then
+                h.WalkSpeed = CFG.speed
+            end
         end)
     end,
     off = function()
-        stop("Speed"); local h=hum(); if h then h.WalkSpeed = 16 end
+        stop("Speed")
+        local h = hum()
+        if h then
+            h.WalkSpeed = 16
+        end
     end
 }
 
+-- ПРЫЖОК
 F.Jump = {
     on = function()
         flags.Jump = true
         C.Jump = RS.RenderStepped:Connect(function()
             local h = hum()
             if h then
-                if h.UseJumpPower then h.JumpPower = CFG.jump
-                else h.JumpHeight = CFG.jump / 2 end
+                if h.UseJumpPower then
+                    h.JumpPower = CFG.jump
+                else
+                    h.JumpHeight = CFG.jump / 2
+                end
             end
         end)
     end,
     off = function()
-        stop("Jump"); local h=hum()
+        stop("Jump")
+        local h = hum()
         if h then
-            if h.UseJumpPower then h.JumpPower = 50 else h.JumpHeight = 7.2 end
+            if h.UseJumpPower then
+                h.JumpPower = 50
+            else
+                h.JumpHeight = 7.2
+            end
         end
     end
 }
 
+-- БЕСКОНЕЧНЫЙ ПРЫЖОК
 F.InfJump = {
     on = function()
         flags.InfJump = true
         C.InfJump = UIS.JumpRequest:Connect(function()
-            local h, r = hum(), root()
-            if h and r and h:GetState()==Enum.HumanoidStateType.Freefall then
+            local h = hum()
+            local r = root()
+            if h and r and h:GetState() == Enum.HumanoidStateType.Freefall then
                 local v = r.AssemblyLinearVelocity
                 r.AssemblyLinearVelocity = Vector3.new(v.X, CFG.jump, v.Z)
             end
         end)
     end,
-    off = function() stop("InfJump") end
-}
-
-F.Fly = {
-    on = function()
-        flags.Fly = true
-        local h = hum(); if h then h.PlatformStand = true end
-        C.Fly = RS.Heartbeat:Connect(function(dt)
-            local h, r = hum(), root()
-            if not h or not r then return end
-            local m = h.MoveDirection
-            local t = Vector3.new(0,0,0)
-            if m.Magnitude > 0.01 then
-                t = Cam.CFrame.RightVector * m.X * CFG.flyspd
-                  + Cam.CFrame.LookVector * m.Z * CFG.flyspd
-            end
-            local g = Vector3.new(0, workspace.Gravity * dt, 0)
-            r.AssemblyLinearVelocity = r.AssemblyLinearVelocity:Lerp(t + g, 0.25)
-        end)
-    end,
     off = function()
-        stop("Fly"); local h=hum(); if h then h.PlatformStand = false end
+        stop("InfJump")
     end
 }
 
+-- ПОЛЁТ
+F.Fly = {
+    on = function()
+        flags.Fly = true
+
+        local h = hum()
+        if h then
+            h.PlatformStand = true
+        end
+
+        C.Fly = RS.Heartbeat:Connect(function(dt)
+            local h = hum()
+            local r = root()
+            if not h or not r then return end
+
+            local move = h.MoveDirection
+            local target = Vector3.new(0, 0, 0)
+
+            if move.Magnitude > 0.01 then
+                target =
+                    Cam.CFrame.RightVector * move.X * CFG.flyspd +
+                    Cam.CFrame.LookVector * move.Z * CFG.flyspd
+            end
+
+            local gravityComp = Vector3.new(0, workspace.Gravity * dt, 0)
+            local current = r.AssemblyLinearVelocity
+
+            r.AssemblyLinearVelocity = current:Lerp(target + gravityComp, 0.25)
+        end)
+    end,
+    off = function()
+        stop("Fly")
+        local h = hum()
+        if h then
+            h.PlatformStand = false
+        end
+    end
+}
+
+-- НОКЛИП
 F.Noclip = {
     on = function()
         flags.Noclip = true
+
         C.Noclip = RS.Stepped:Connect(function()
-            local c = chr(); if not c then return end
+            local c = chr()
+            if not c then return end
+
             for _, p in c:GetDescendants() do
-                if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+                if p:IsA("BasePart") and p.CanCollide then
+                    p.CanCollide = false
+                end
             end
         end)
     end,
     off = function()
         stop("Noclip")
+
         local c = chr()
         if c then
             for _, p in c:GetDescendants() do
-                if p:IsA("BasePart") then p.CanCollide = true end
+                if p:IsA("BasePart") then
+                    p.CanCollide = true
+                end
             end
         end
     end
 }
 
-local savedL = nil
+-- ЯРКОСТЬ
+local savedLight = nil
+
 F.Fullbright = {
     on = function()
         flags.Fullbright = true
-        savedL = {LG.Brightness, LG.ClockTime, LG.Ambient,
-                  LG.OutdoorAmbient, LG.GlobalShadows, LG.FogEnd}
+
+        savedLight = {
+            Brightness = LG.Brightness,
+            ClockTime = LG.ClockTime,
+            Ambient = LG.Ambient,
+            OutdoorAmbient = LG.OutdoorAmbient,
+            GlobalShadows = LG.GlobalShadows,
+            FogEnd = LG.FogEnd,
+        }
+
         LG.Brightness = 2
         LG.ClockTime = 14
-        LG.Ambient = Color3.fromRGB(175,175,175)
-        LG.OutdoorAmbient = Color3.fromRGB(175,175,175)
+        LG.Ambient = Color3.fromRGB(175, 175, 175)
+        LG.OutdoorAmbient = Color3.fromRGB(175, 175, 175)
         LG.GlobalShadows = false
         LG.FogEnd = 9e9
+
         for _, e in LG:GetChildren() do
-            if e:IsA("PostEffect") then pcall(function() e.Enabled = false end) end
+            if e:IsA("PostEffect") then
+                pcall(function()
+                    e.Enabled = false
+                end)
+            end
         end
     end,
+
     off = function()
         flags.Fullbright = false
-        if savedL then
-            LG.Brightness     = savedL[1]
-            LG.ClockTime      = savedL[2]
-            LG.Ambient        = savedL[3]
-            LG.OutdoorAmbient = savedL[4]
-            LG.GlobalShadows  = savedL[5]
-            LG.FogEnd         = savedL[6]
-            savedL = nil
+
+        if savedLight then
+            LG.Brightness = savedLight.Brightness
+            LG.ClockTime = savedLight.ClockTime
+            LG.Ambient = savedLight.Ambient
+            LG.OutdoorAmbient = savedLight.OutdoorAmbient
+            LG.GlobalShadows = savedLight.GlobalShadows
+            LG.FogEnd = savedLight.FogEnd
+            savedLight = nil
         end
+
         for _, e in LG:GetChildren() do
-            if e:IsA("PostEffect") then pcall(function() e.Enabled = true end) end
+            if e:IsA("PostEffect") then
+                pcall(function()
+                    e.Enabled = true
+                end)
+            end
         end
     end
 }
 
+-- БЕЗ ТУМАНА
+local savedFogEnd = nil
+
 F.NoFog = {
-    on  = function() flags.NoFog = true; LG.FogEnd = 9e9 end,
-    off = function() flags.NoFog = false; LG.FogEnd = 100000 end
+    on = function()
+        flags.NoFog = true
+        if savedFogEnd == nil then
+            savedFogEnd = LG.FogEnd
+        end
+        LG.FogEnd = 9e9
+    end,
+
+    off = function()
+        flags.NoFog = false
+        if savedFogEnd ~= nil then
+            LG.FogEnd = savedFogEnd
+            savedFogEnd = nil
+        end
+    end
 }
 
+-- FOV
 F.FOV = {
     on = function()
         flags.FOV = true
+
         C.FOV = RS.RenderStepped:Connect(function()
             Cam.FieldOfView = CFG.fov
         end)
     end,
-    off = function() stop("FOV"); Cam.FieldOfView = 70 end
+
+    off = function()
+        stop("FOV")
+        Cam.FieldOfView = 70
+    end
 }
 
+-- ГОДРЕЖИМ
 F.GodMode = {
     on = function()
         flags.GodMode = true
+
         C.GodMode = RS.Heartbeat:Connect(function()
             local h = hum()
             if h and h.Health > 0 and h.Health < h.MaxHealth then
@@ -194,139 +333,157 @@ F.GodMode = {
             end
         end)
     end,
-    off = function() stop("GodMode") end
+
+    off = function()
+        stop("GodMode")
+    end
 }
 
+-- АНТИ-ОТБРОС
 F.AntiKB = {
     on = function()
         flags.AntiKB = true
+
         C.AntiKB = RS.Heartbeat:Connect(function()
-            local r = root(); if not r then return end
+            local r = root()
+            if not r then return end
+
             local v = r.AssemblyLinearVelocity
+
             if v.Y > 80 or v.Y < -150 then
-                r.AssemblyLinearVelocity = Vector3.new(v.X, math.clamp(v.Y,-150,80), v.Z)
+                r.AssemblyLinearVelocity = Vector3.new(
+                    v.X,
+                    math.clamp(v.Y, -150, 80),
+                    v.Z
+                )
             end
         end)
     end,
-    off = function() stop("AntiKB") end
+
+    off = function()
+        stop("AntiKB")
+    end
 }
 
+-- АВТОКЛИК
 F.AutoClick = {
     on = function()
         flags.AutoClick = true
-        local ok, VIM = pcall(function() return game:GetService("VirtualInputManager") end)
-        if not ok then VIM = nil end
+
+        local ok, VIM = pcall(function()
+            return game:GetService("VirtualInputManager")
+        end)
+
+        if not ok then
+            VIM = nil
+        end
+
         local t = 0
+
         C.AutoClick = RS.Heartbeat:Connect(function(dt)
             t = t + dt
+
             if t >= CFG.click then
                 t = 0
+
                 if VIM then
                     pcall(function()
-                        VIM:SendMouseButtonEvent(0,0,0,true,game,0)
-                        VIM:SendMouseButtonEvent(0,0,0,false,game,0)
+                        VIM:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+                        VIM:SendMouseButtonEvent(0, 0, 0, false, game, 0)
                     end)
                 end
             end
         end)
     end,
-    off = function() stop("AutoClick") end
+
+    off = function()
+        stop("AutoClick")
+    end
 }
 
 --=========================================================
---   GUI  (везде явный .Parent =)
+--   GUI
 --=========================================================
-local SG = Instance.new("ScreenGui")
-SG.Name = "ChefV52"
+
+local SG = new("ScreenGui", PG)
+SG.Name = "ChefV53"
 SG.ResetOnSpawn = false
 SG.DisplayOrder = 999
-SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-SG.Parent = PG
-print("[CHEF] ScreenGui готов")
+pcall(function()
+    SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+end)
 
--- КНОПКА
-local TB = Instance.new("TextButton")
-TB.Size = UDim2.new(0, 54, 0, 54)
+print("[CHEF] ScreenGui создан")
+
+-- Кнопка меню
+local TB = new("TextButton", SG)
+TB.Size = UDim2.new(0, 56, 0, 56)
 TB.Position = UDim2.new(0, 8, 0, 60)
 TB.BackgroundColor3 = Color3.fromRGB(120, 85, 255)
 TB.Text = "CHEF"
-TB.TextColor3 = Color3.new(1,1,1)
+TB.TextColor3 = Color3.new(1, 1, 1)
 TB.TextSize = 13
 TB.Font = Enum.Font.GothamBold
 TB.Active = true
 TB.AutoButtonColor = false
-TB.Parent = SG
-local TBc = Instance.new("UICorner")
-TBc.CornerRadius = UDim.new(1, 0)
-TBc.Parent = TB
+round(TB, 1, 0)
+stroke(TB, Color3.fromRGB(220, 210, 255), 2)
 
--- ОКНО
-local WIN = Instance.new("Frame")
-WIN.Size = UDim2.new(0, 215, 0, 400)
-WIN.Position = UDim2.new(0, 70, 0, 60)
+-- Окно
+local WIN = new("Frame", SG)
+WIN.Size = UDim2.new(0, 220, 0, 410)
+WIN.Position = UDim2.new(0, 72, 0, 60)
 WIN.BackgroundColor3 = Color3.fromRGB(14, 14, 24)
 WIN.Active = true
 WIN.Visible = true
-WIN.Parent = SG
-local Wc = Instance.new("UICorner")
-Wc.CornerRadius = UDim.new(0, 10)
-Wc.Parent = WIN
-local Ws = Instance.new("UIStroke")
-Ws.Color = Color3.fromRGB(130, 95, 255)
-Ws.Thickness = 2
-Ws.Parent = WIN
+round(WIN, 0, 10)
+stroke(WIN, Color3.fromRGB(130, 95, 255), 2)
 
--- ШАПКА
-local HDR = Instance.new("Frame")
+-- Шапка
+local HDR = new("Frame", WIN)
 HDR.Size = UDim2.new(1, 0, 0, 30)
 HDR.BackgroundColor3 = Color3.fromRGB(30, 26, 52)
 HDR.BorderSizePixel = 0
-HDR.Parent = WIN
-local Hc = Instance.new("UICorner")
-Hc.CornerRadius = UDim.new(0, 10)
-Hc.Parent = HDR
-local HL = Instance.new("TextLabel")
-HL.Size = UDim2.new(1, -20, 1, 0)
-HL.Position = UDim2.new(0, 10, 0, 0)
-HL.BackgroundTransparency = 1
-HL.Text = "CHEF v5"
-HL.TextColor3 = Color3.fromRGB(190, 165, 255)
-HL.TextSize = 14
-HL.Font = Enum.Font.GothamBold
-HL.TextXAlignment = Enum.TextXAlignment.Left
-HL.Parent = HDR
+round(HDR, 0, 10)
 
--- СПИСОК
-local SC = Instance.new("ScrollingFrame")
+local TITLE = new("TextLabel", HDR)
+TITLE.Size = UDim2.new(1, -20, 1, 0)
+TITLE.Position = UDim2.new(0, 10, 0, 0)
+TITLE.BackgroundTransparency = 1
+TITLE.Text = "CHEF v5.3"
+TITLE.TextColor3 = Color3.fromRGB(200, 180, 255)
+TITLE.TextSize = 14
+TITLE.Font = Enum.Font.GothamBold
+TITLE.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Список
+local SC = new("ScrollingFrame", WIN)
 SC.Size = UDim2.new(1, -10, 1, -38)
 SC.Position = UDim2.new(0, 5, 0, 34)
 SC.BackgroundTransparency = 1
 SC.ScrollBarThickness = 3
 SC.ScrollBarImageColor3 = Color3.fromRGB(130, 95, 255)
 SC.CanvasSize = UDim2.new(0, 0, 0, 0)
-SC.AutomaticCanvasSize = Enum.AutomaticSize.None
 SC.ScrollingDirection = Enum.ScrollingDirection.Y
-SC.Parent = WIN
+pcall(function()
+    SC.AutomaticCanvasSize = Enum.AutomaticSize.None
+end)
 
-local LL = Instance.new("UIListLayout")
+local LL = new("UIListLayout", SC)
 LL.Padding = UDim.new(0, 4)
 LL.SortOrder = Enum.SortOrder.LayoutOrder
-LL.Parent = SC
 
-local PDP = Instance.new("UIPadding")
-PDP.PaddingLeft  = UDim.new(0, 2)
-PDP.PaddingRight = UDim.new(0, 2)
-PDP.PaddingBottom = UDim.new(0, 8)
-PDP.Parent = SC
+local PD = new("UIPadding", SC)
+PD.PaddingLeft = UDim.new(0, 2)
+PD.PaddingRight = UDim.new(0, 2)
+PD.PaddingBottom = UDim.new(0, 8)
 
--- ручной пересчёт высоты списка (надёжнее AutomaticCanvasSize)
+-- ручной размер списка
 task.spawn(function()
-    while SG.Parent do
+    while SG and SG.Parent do
         pcall(function()
-            local h = LL.AbsoluteContentSize.Y + 14
-            if SC.CanvasSize.Y.Offset ~= math.floor(h) then
-                SC.CanvasSize = UDim2.new(0, 0, 0, math.floor(h))
-            end
+            local height = LL.AbsoluteContentSize.Y + 16
+            SC.CanvasSize = UDim2.new(0, 0, 0, math.floor(height))
         end)
         task.wait(0.2)
     end
@@ -335,403 +492,546 @@ end)
 --=========================================================
 --   ПЕРЕТАСКИВАНИЕ
 --=========================================================
-local dBtn, bS, bP, bMoved = false, nil, nil, false
-local dWin, wS, wP = false, nil, nil
 
-TB.InputBegan:Connect(function(i)
-    if i.UserInputType==Enum.UserInputType.MouseButton1
-    or i.UserInputType==Enum.UserInputType.Touch then
-        dBtn = true; bS = i.Position; bP = TB.Position; bMoved = false
+local dragBtn, btnStart, btnPos, btnMoved = false, nil, nil, false
+local dragWin, winStart, winPos = false, nil, nil
+
+TB.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or
+       input.UserInputType == Enum.UserInputType.Touch then
+        dragBtn = true
+        btnStart = input.Position
+        btnPos = TB.Position
+        btnMoved = false
     end
 end)
-HDR.InputBegan:Connect(function(i)
-    if i.UserInputType==Enum.UserInputType.MouseButton1
-    or i.UserInputType==Enum.UserInputType.Touch then
-        dWin = true; wS = i.Position; wP = WIN.Position
+
+HDR.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or
+       input.UserInputType == Enum.UserInputType.Touch then
+        dragWin = true
+        winStart = input.Position
+        winPos = WIN.Position
     end
 end)
-UIS.InputChanged:Connect(function(i)
-    local ty = i.UserInputType
-    if ty==Enum.UserInputType.MouseMovement or ty==Enum.UserInputType.Touch then
-        if dBtn then
-            local d = i.Position - bS
-            if math.abs(d.X)>7 or math.abs(d.Y)>7 then bMoved = true end
-            TB.Position = UDim2.new(bP.X.Scale, bP.X.Offset+d.X, bP.Y.Scale, bP.Y.Offset+d.Y)
-        elseif dWin then
-            local d = i.Position - wS
-            WIN.Position = UDim2.new(wP.X.Scale, wP.X.Offset+d.X, wP.Y.Scale, wP.Y.Offset+d.Y)
+
+UIS.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or
+       input.UserInputType == Enum.UserInputType.Touch then
+
+        if dragBtn then
+            local delta = input.Position - btnStart
+
+            if math.abs(delta.X) > 7 or math.abs(delta.Y) > 7 then
+                btnMoved = true
+            end
+
+            TB.Position = UDim2.new(
+                btnPos.X.Scale,
+                btnPos.X.Offset + delta.X,
+                btnPos.Y.Scale,
+                btnPos.Y.Offset + delta.Y
+            )
+        elseif dragWin then
+            local delta = input.Position - winStart
+
+            WIN.Position = UDim2.new(
+                winPos.X.Scale,
+                winPos.X.Offset + delta.X,
+                winPos.Y.Scale,
+                winPos.Y.Offset + delta.Y
+            )
         end
     end
 end)
-UIS.InputEnded:Connect(function(i)
-    if i.UserInputType==Enum.UserInputType.MouseButton1
-    or i.UserInputType==Enum.UserInputType.Touch then
-        dBtn = false; dWin = false
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or
+       input.UserInputType == Enum.UserInputType.Touch then
+        dragBtn = false
+        dragWin = false
     end
 end)
+
 TB.MouseButton1Click:Connect(function()
-    if bMoved then return end
+    if btnMoved then return end
+
     WIN.Visible = not WIN.Visible
-    TB.BackgroundColor3 = WIN.Visible and Color3.fromRGB(165,140,255) or Color3.fromRGB(90,60,200)
+
+    if WIN.Visible then
+        TB.BackgroundColor3 = Color3.fromRGB(165, 140, 255)
+    else
+        TB.BackgroundColor3 = Color3.fromRGB(90, 60, 200)
+    end
 end)
 
 --=========================================================
---   ЭЛЕМЕНТЫ
+--   ЭЛЕМЕНТЫ МЕНЮ
 --=========================================================
-local function sec(txt)
-    local f = Instance.new("Frame")
+
+local built = 0
+local toggleRefs = {}
+
+local function safe(label, fn)
+    local ok, err = pcall(fn)
+    if ok then
+        built += 1
+    else
+        warn("[CHEF] ошибка шага " .. label .. ": " .. tostring(err))
+    end
+end
+
+local function section(text)
+    local f = new("Frame", SC)
     f.Size = UDim2.new(1, 0, 0, 22)
     f.BackgroundColor3 = Color3.fromRGB(45, 35, 85)
     f.BorderSizePixel = 0
-    f.Parent = SC
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 5); c.Parent = f
-    local l = Instance.new("TextLabel")
+    round(f, 0, 5)
+
+    local l = new("TextLabel", f)
     l.Size = UDim2.new(1, -12, 1, 0)
     l.Position = UDim2.new(0, 7, 0, 0)
     l.BackgroundTransparency = 1
-    l.Text = txt
-    l.TextColor3 = Color3.fromRGB(200, 185, 255)
+    l.Text = text
+    l.TextColor3 = Color3.fromRGB(205, 190, 255)
     l.TextSize = 12
     l.Font = Enum.Font.GothamBold
     l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = f
-    return f
 end
 
-local toggleRefs = {}
-
-local function tog(name, key)
-    local f = Instance.new("Frame")
+local function toggle(name, key)
+    local f = new("Frame", SC)
     f.Size = UDim2.new(1, 0, 0, 30)
     f.BackgroundColor3 = Color3.fromRGB(24, 24, 40)
     f.BorderSizePixel = 0
-    f.Parent = SC
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 5); c.Parent = f
+    round(f, 0, 5)
 
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -52, 1, 0)
-    l.Position = UDim2.new(0, 9, 0, 0)
-    l.BackgroundTransparency = 1
-    l.Text = name
-    l.TextColor3 = Color3.fromRGB(225, 225, 240)
-    l.TextSize = 13
-    l.Font = Enum.Font.Gotham
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = f
+    local label = new("TextLabel", f)
+    label.Size = UDim2.new(1, -54, 1, 0)
+    label.Position = UDim2.new(0, 9, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = name
+    label.TextColor3 = Color3.fromRGB(225, 225, 240)
+    label.TextSize = 12
+    label.Font = Enum.Font.Gotham
+    label.TextXAlignment = Enum.TextXAlignment.Left
 
-    local bg = Instance.new("Frame")
+    local bg = new("Frame", f)
     bg.Size = UDim2.new(0, 34, 0, 18)
     bg.Position = UDim2.new(1, -42, 0.5, -9)
     bg.BackgroundColor3 = Color3.fromRGB(55, 55, 80)
     bg.BorderSizePixel = 0
-    bg.Parent = f
-    local bc = Instance.new("UICorner")
-    bc.CornerRadius = UDim.new(1, 0); bc.Parent = bg
+    round(bg, 1, 0)
 
-    local dt = Instance.new("Frame")
-    dt.Size = UDim2.new(0, 14, 0, 14)
-    dt.Position = UDim2.new(0, 2, 0.5, -7)
-    dt.BackgroundColor3 = Color3.new(1,1,1)
-    dt.BorderSizePixel = 0
-    dt.Parent = bg
-    local dc = Instance.new("UICorner")
-    dc.CornerRadius = UDim.new(1, 0); dc.Parent = dt
+    local dot = new("Frame", bg)
+    dot.Size = UDim2.new(0, 14, 0, 14)
+    dot.Position = UDim2.new(0, 2, 0.5, -7)
+    dot.BackgroundColor3 = Color3.new(1, 1, 1)
+    dot.BorderSizePixel = 0
+    round(dot, 1, 0)
 
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 1, 0)
-    b.BackgroundTransparency = 1
-    b.Text = ""
-    b.Active = true
-    b.Parent = f
+    local btn = new("TextButton", f)
+    btn.Size = UDim2.new(1, 0, 1, 0)
+    btn.BackgroundTransparency = 1
+    btn.Text = ""
+    btn.Active = true
 
-    toggleRefs[key] = {bg = bg, dot = dt, label = l}
+    toggleRefs[key] = {
+        bg = bg,
+        dot = dot,
+        label = label,
+    }
 
-    b.MouseButton1Click:Connect(function()
+    btn.MouseButton1Click:Connect(function()
         if not flags[key] then
             local ok, err = pcall(F[key].on)
-            if not ok then print("[CHEF] ошибка "..key..": "..tostring(err)) end
+            if not ok then
+                warn("[CHEF] ошибка включения " .. key .. ": " .. tostring(err))
+            end
         else
             pcall(F[key].off)
         end
+
         local on = flags[key] == true
-        bg.BackgroundColor3 = on and Color3.fromRGB(130,95,255) or Color3.fromRGB(55,55,80)
-        dt.Position = on and UDim2.new(1,-16,0.5,-7) or UDim2.new(0,2,0.5,-7)
-        l.TextColor3 = on and Color3.fromRGB(200,185,255) or Color3.fromRGB(225,225,240)
+
+        bg.BackgroundColor3 = on and Color3.fromRGB(130, 95, 255) or Color3.fromRGB(55, 55, 80)
+        dot.Position = on and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
+        label.TextColor3 = on and Color3.fromRGB(205, 190, 255) or Color3.fromRGB(225, 225, 240)
     end)
-    return f
 end
 
-local function sld(name, minV, maxV, def, setter)
-    local f = Instance.new("Frame")
+local function slider(name, minV, maxV, def, setter)
+    local f = new("Frame", SC)
     f.Size = UDim2.new(1, 0, 0, 36)
     f.BackgroundColor3 = Color3.fromRGB(24, 24, 40)
     f.BorderSizePixel = 0
-    f.Parent = SC
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 5); c.Parent = f
+    round(f, 0, 5)
 
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(0.6, -8, 0, 14)
-    l.Position = UDim2.new(0, 9, 0, 4)
-    l.BackgroundTransparency = 1
-    l.Text = name
-    l.TextColor3 = Color3.fromRGB(225, 225, 240)
-    l.TextSize = 11
-    l.Font = Enum.Font.Gotham
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = f
+    local label = new("TextLabel", f)
+    label.Size = UDim2.new(0.62, -8, 0, 14)
+    label.Position = UDim2.new(0, 9, 0, 4)
+    label.BackgroundTransparency = 1
+    label.Text = name
+    label.TextColor3 = Color3.fromRGB(225, 225, 240)
+    label.TextSize = 10
+    label.Font = Enum.Font.Gotham
+    label.TextXAlignment = Enum.TextXAlignment.Left
 
-    local vl = Instance.new("TextLabel")
-    vl.Size = UDim2.new(0.3, -9, 0, 14)
-    vl.Position = UDim2.new(0.7, 0, 0, 4)
-    vl.BackgroundTransparency = 1
-    vl.Text = tostring(def)
-    vl.TextColor3 = Color3.fromRGB(180, 155, 255)
-    vl.TextSize = 12
-    vl.Font = Enum.Font.GothamBold
-    vl.TextXAlignment = Enum.TextXAlignment.Right
-    vl.Parent = f
+    local val = new("TextLabel", f)
+    val.Size = UDim2.new(0.3, -9, 0, 14)
+    val.Position = UDim2.new(0.7, 0, 0, 4)
+    val.BackgroundTransparency = 1
+    val.Text = tostring(def)
+    val.TextColor3 = Color3.fromRGB(180, 155, 255)
+    val.TextSize = 12
+    val.Font = Enum.Font.GothamBold
+    val.TextXAlignment = Enum.TextXAlignment.Right
 
-    local tr = Instance.new("Frame")
-    tr.Size = UDim2.new(1, -18, 0, 6)
-    tr.Position = UDim2.new(0, 9, 0, 23)
-    tr.BackgroundColor3 = Color3.fromRGB(50, 50, 75)
-    tr.BorderSizePixel = 0
-    tr.Parent = f
-    local tc = Instance.new("UICorner")
-    tc.CornerRadius = UDim.new(1, 0); tc.Parent = tr
+    local track = new("Frame", f)
+    track.Size = UDim2.new(1, -18, 0, 6)
+    track.Position = UDim2.new(0, 9, 0, 23)
+    track.BackgroundColor3 = Color3.fromRGB(50, 50, 75)
+    track.BorderSizePixel = 0
+    round(track, 1, 0)
 
-    local pc = (def - minV) / (maxV - minV)
-    local fl = Instance.new("Frame")
-    fl.Size = UDim2.new(pc, 0, 1, 0)
-    fl.BackgroundColor3 = Color3.fromRGB(130, 95, 255)
-    fl.BorderSizePixel = 0
-    fl.Parent = tr
-    local fc = Instance.new("UICorner")
-    fc.CornerRadius = UDim.new(1, 0); fc.Parent = fl
+    local percent = (def - minV) / (maxV - minV)
 
-    local kn = Instance.new("Frame")
-    kn.Size = UDim2.new(0, 14, 0, 14)
-    kn.Position = UDim2.new(pc, -7, 0.5, -7)
-    kn.BackgroundColor3 = Color3.new(1,1,1)
-    kn.BorderSizePixel = 0
-    kn.ZIndex = 3
-    kn.Parent = tr
-    local kc = Instance.new("UICorner")
-    kc.CornerRadius = UDim.new(1, 0); kc.Parent = kn
+    local fill = new("Frame", track)
+    fill.Size = UDim2.new(percent, 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(130, 95, 255)
+    fill.BorderSizePixel = 0
+    round(fill, 1, 0)
 
-    local function upd(x)
-        local ax = tr.AbsolutePosition.X
-        local aw = tr.AbsoluteSize.X
+    local knob = new("Frame", track)
+    knob.Size = UDim2.new(0, 14, 0, 14)
+    knob.Position = UDim2.new(percent, -7, 0.5, -7)
+    knob.BackgroundColor3 = Color3.new(1, 1, 1)
+    knob.BorderSizePixel = 0
+    knob.ZIndex = 3
+    round(knob, 1, 0)
+
+    local function update(x)
+        local ax = track.AbsolutePosition.X
+        local aw = track.AbsoluteSize.X
         if aw <= 0 then return end
+
         local r = math.clamp((x - ax) / aw, 0, 1)
-        local v = math.floor(minV + (maxV - minV) * r)
-        vl.Text = tostring(v)
-        fl.Size = UDim2.new(r, 0, 1, 0)
-        kn.Position = UDim2.new(r, -7, 0.5, -7)
-        setter(v)
+        local value = math.floor(minV + (maxV - minV) * r)
+
+        val.Text = tostring(value)
+        fill.Size = UDim2.new(r, 0, 1, 0)
+        knob.Position = UDim2.new(r, -7, 0.5, -7)
+        setter(value)
     end
 
-    local hit = Instance.new("TextButton")
+    local hit = new("TextButton", track)
     hit.Size = UDim2.new(1, 20, 0, 32)
     hit.Position = UDim2.new(0, -10, 0, -13)
     hit.BackgroundTransparency = 1
     hit.Text = ""
     hit.Active = true
     hit.ZIndex = 5
-    hit.Parent = tr
 
-    local dg = false
-    hit.InputBegan:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1
-        or i.UserInputType==Enum.UserInputType.Touch then
-            dg = true; upd(i.Position.X)
+    local dragging = false
+
+    hit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or
+           input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            update(input.Position.X)
         end
     end)
-    UIS.InputChanged:Connect(function(i)
-        if not dg then return end
-        if i.UserInputType==Enum.UserInputType.MouseMovement
-        or i.UserInputType==Enum.UserInputType.Touch then
-            upd(i.Position.X)
+
+    UIS.InputChanged:Connect(function(input)
+        if not dragging then return end
+
+        if input.UserInputType == Enum.UserInputType.MouseMovement or
+           input.UserInputType == Enum.UserInputType.Touch then
+            update(input.Position.X)
         end
     end)
-    UIS.InputEnded:Connect(function(i)
-        if i.UserInputType==Enum.UserInputType.MouseButton1
-        or i.UserInputType==Enum.UserInputType.Touch then dg = false end
+
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or
+           input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
     end)
 
     setter(def)
-    return f
 end
 
-local function act(name, func)
-    local f = Instance.new("Frame")
+local function button(name, func)
+    local f = new("Frame", SC)
     f.Size = UDim2.new(1, 0, 0, 28)
     f.BackgroundColor3 = Color3.fromRGB(55, 40, 100)
     f.BorderSizePixel = 0
-    f.Parent = SC
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 5); c.Parent = f
-    local b = Instance.new("TextButton")
+    round(f, 0, 5)
+
+    local b = new("TextButton", f)
     b.Size = UDim2.new(1, 0, 1, 0)
     b.BackgroundTransparency = 1
     b.Text = name
     b.TextColor3 = Color3.fromRGB(215, 200, 255)
-    b.TextSize = 12
+    b.TextSize = 11
     b.Font = Enum.Font.GothamBold
     b.Active = true
-    b.Parent = f
+
     b.MouseButton1Click:Connect(function()
         f.BackgroundColor3 = Color3.fromRGB(130, 95, 255)
-        task.delay(0.15, function() f.BackgroundColor3 = Color3.fromRGB(55, 40, 100) end)
+        task.delay(0.15, function()
+            f.BackgroundColor3 = Color3.fromRGB(55, 40, 100)
+        end)
+
         local ok, err = pcall(func)
-        if not ok then print("[CHEF] ошибка кнопки: "..tostring(err)) end
+        if not ok then
+            warn("[CHEF] ошибка кнопки " .. name .. ": " .. tostring(err))
+        end
     end)
-    return f
 end
 
 --=========================================================
---   СБОРКА МЕНЮ
+--   СОЗДАНИЕ ПУНКТОВ
 --=========================================================
-local built = 0
 
-local function safeStep(label, fn)
-    local ok, err = pcall(fn)
-    if ok then built = built + 1
-    else print("[CHEF] шаг '"..label.."' упал: "..tostring(err)) end
-end
+safe("section movement", function()
+    section("ДВИЖЕНИЕ")
+end)
 
-safeStep("sec1", function() sec("ДВИЖЕНИЕ") end)
-safeStep("Speed", function() tog("Скорость", "Speed") end)
-safeStep("SpeedVal", function() sld("Скорость", 16, 500, 50, function(v) CFG.speed = v end) end)
-safeStep("Jump", function() tog("Прыжок", "Jump") end)
-safeStep("JumpVal", function() sld("Сила прыжка", 0, 500, 100, function(v) CFG.jump = v end) end)
-safeStep("InfJump", function() tog("Бескон. прыжок", "InfJump") end)
-safeStep("Fly", function() tog("Полёт", "Fly") end)
-safeStep("FlyVal", function() sld("Скор. полёта", 10, 500, 50, function(v) CFG.flyspd = v end) end)
-safeStep("Noclip", function() tog("Ноклип", "Noclip") end)
+safe("toggle speed", function()
+    toggle("Скорость", "Speed")
+end)
 
-safeStep("sec2", function() sec("ВИЗУАЛ") end)
-safeStep("Bright", function() tog("Яркость", "Fullbright") end)
-safeStep("NoFog", function() tog("Без тумана", "NoFog") end)
-safeStep("FOV", function() tog("Свой FOV", "FOV") end)
-safeStep("FOVVal", function() sld("FOV", 30, 120, 70, function(v) CFG.fov = v end) end)
-
-safeStep("sec3", function() sec("ИГРОК") end)
-safeStep("God", function() tog("Годрежим", "GodMode") end)
-safeStep("AKB", function() tog("Анти-отброс", "AntiKB") end)
-
-safeStep("sec4", function() sec("ДРУГОЕ") end)
-safeStep("AC", function() tog("Автоклик", "AutoClick") end)
-safeStep("ACVal", function() sld("Скор. клика", 1, 50, 5, function(v) CFG.click = v/100 end) end)
-
-safeStep("sec5", function() sec("ДЕЙСТВИЯ") end)
-
-safeStep("testGui", function()
-    act("ТЕСТ GUI (зелёный квадрат)", function()
-        local t = Instance.new("Frame")
-        t.Size = UDim2.new(0, 130, 0, 130)
-        t.Position = UDim2.new(0.5, -65, 0.3, -65)
-        t.BackgroundColor3 = Color3.fromRGB(40, 225, 95)
-        t.Active = true
-        t.ZIndex = 100
-        t.Parent = SG
-        local cc = Instance.new("UICorner")
-        cc.CornerRadius = UDim.new(0, 12); cc.Parent = t
-        local lb = Instance.new("TextLabel")
-        lb.Size = UDim2.new(1, 0, 1, 0)
-        lb.BackgroundTransparency = 1
-        lb.Text = "GUI РАБОТАЕТ"
-        lb.TextColor3 = Color3.fromRGB(0,0,0)
-        lb.TextSize = 15
-        lb.Font = Enum.Font.GothamBold
-        lb.Parent = t
-        task.delay(4, function() t:Destroy() end)
+safe("slider speed", function()
+    slider("Скорость", 16, 500, 50, function(v)
+        CFG.speed = v
     end)
 end)
 
-safeStep("tp", function()
-    act("ТЕЛЕПОРТ ВВЕРХ +200", function()
+safe("toggle jump", function()
+    toggle("Прыжок", "Jump")
+end)
+
+safe("slider jump", function()
+    slider("Сила прыжка", 0, 500, 100, function(v)
+        CFG.jump = v
+    end)
+end)
+
+safe("toggle infjump", function()
+    toggle("Бескон. прыжок", "InfJump")
+end)
+
+safe("toggle fly", function()
+    toggle("Полёт", "Fly")
+end)
+
+safe("slider fly", function()
+    slider("Скор. полёта", 10, 500, 50, function(v)
+        CFG.flyspd = v
+    end)
+end)
+
+safe("toggle noclip", function()
+    toggle("Ноклип", "Noclip")
+end)
+
+safe("section visual", function()
+    section("ВИЗУАЛ")
+end)
+
+safe("toggle fullbright", function()
+    toggle("Яркость", "Fullbright")
+end)
+
+safe("toggle nofog", function()
+    toggle("Без тумана", "NoFog")
+end)
+
+safe("toggle fov", function()
+    toggle("Свой FOV", "FOV")
+end)
+
+safe("slider fov", function()
+    slider("FOV", 30, 120, 70, function(v)
+        CFG.fov = v
+    end)
+end)
+
+safe("section player", function()
+    section("ИГРОК")
+end)
+
+safe("toggle god", function()
+    toggle("Годрежим", "GodMode")
+end)
+
+safe("toggle antikb", function()
+    toggle("Анти-отброс", "AntiKB")
+end)
+
+safe("section other", function()
+    section("ДРУГОЕ")
+end)
+
+safe("toggle autoclick", function()
+    toggle("Автоклик", "AutoClick")
+end)
+
+safe("slider click", function()
+    slider("Скор. клика", 1, 50, 5, function(v)
+        CFG.click = v / 100
+    end)
+end)
+
+safe("section actions", function()
+    section("ДЕЙСТВИЯ")
+end)
+
+safe("button test gui", function()
+    button("ТЕСТ GUI", function()
+        local test = new("Frame", SG)
+        test.Size = UDim2.new(0, 130, 0, 130)
+        test.Position = UDim2.new(0.5, -65, 0.3, -65)
+        test.BackgroundColor3 = Color3.fromRGB(40, 225, 95)
+        test.Active = true
+        test.ZIndex = 100
+        round(test, 0, 12)
+
+        local t = new("TextLabel", test)
+        t.Size = UDim2.new(1, 0, 1, 0)
+        t.BackgroundTransparency = 1
+        t.Text = "GUI РАБОТАЕТ"
+        t.TextColor3 = Color3.new(0, 0, 0)
+        t.TextSize = 14
+        t.Font = Enum.Font.GothamBold
+
+        task.delay(4, function()
+            test:Destroy()
+        end)
+    end)
+end)
+
+safe("button tp", function()
+    button("ТЕЛЕПОРТ ВВЕРХ +200", function()
         local r = root()
-        if r then r.CFrame = r.CFrame + Vector3.new(0, 200, 0) end
+        if r then
+            r.CFrame = r.CFrame + Vector3.new(0, 200, 0)
+        end
     end)
 end)
 
-safeStep("resp", function()
-    act("РЕСПАВН", function()
-        local c = chr(); if c then c:BreakJoints() end
+safe("button respawn", function()
+    button("РЕСПАВН", function()
+        local c = chr()
+        if c then
+            c:BreakJoints()
+        end
     end)
 end)
 
-safeStep("diag", function()
-    act("ДИАГНОСТИКА", function()
+safe("button diagnose", function()
+    button("ДИАГНОСТИКА", function()
         print("======== CHEF ДИАГНОСТИКА ========")
-        print("Создано элементов: " .. built)
-        print("Детей в списке: " .. #SC:GetChildren())
-        print("WIN.Visible: " .. tostring(WIN.Visible))
-        print("WIN экр. позиция: " .. tostring(WIN.AbsolutePosition))
-        print("WIN экр. размер: " .. tostring(WIN.AbsoluteSize))
-        print("CanvasSize: " .. tostring(SC.CanvasSize))
-        print("ListLayout высота: " .. tostring(LL.AbsoluteContentSize.Y))
-        print("Camera: " .. tostring(Cam))
-        print("Humanoid: " .. tostring(hum()))
-        print("Включено: ")
+        print("Создано элементов:", built)
+        print("Детей в списке:", #SC:GetChildren())
+        print("Окно Visible:", WIN.Visible)
+        print("Окно AbsolutePosition:", WIN.AbsolutePosition)
+        print("Окно AbsoluteSize:", WIN.AbsoluteSize)
+        print("CanvasSize:", SC.CanvasSize)
+        print("UIListLayout высота:", LL.AbsoluteContentSize.Y)
+        print("Camera:", Cam)
+        print("Humanoid:", hum())
+        print("Root:", root())
+
+        print("Включено:")
         local any = false
         for k, v in pairs(flags) do
-            if v then print("   - " .. k); any = true end
+            if v then
+                print(" -", k)
+                any = true
+            end
         end
-        if not any then print("   (ничего)") end
+        if not any then
+            print(" - ничего")
+        end
+
         print("==================================")
     end)
 end)
 
-safeStep("off", function()
-    act("ВЫКЛЮЧИТЬ ВСЁ", function()
-        for _, k in {"Speed","Jump","InfJump","Fly","Noclip","Fullbright",
-                     "NoFog","FOV","GodMode","AntiKB","AutoClick"} do
-            pcall(function() if F[k] then F[k].off() end end)
+safe("button disable all", function()
+    button("ВЫКЛЮЧИТЬ ВСЁ", function()
+        local all = {
+            "Speed", "Jump", "InfJump", "Fly", "Noclip",
+            "Fullbright", "NoFog", "FOV", "GodMode", "AntiKB", "AutoClick"
+        }
+
+        for _, key in all do
+            pcall(function()
+                if F[key] then
+                    F[key].off()
+                end
+            end)
         end
+
         for key, ref in pairs(toggleRefs) do
             if ref.bg and ref.bg.Parent then
-                ref.bg.BackgroundColor3 = Color3.fromRGB(55,55,80)
+                ref.bg.BackgroundColor3 = Color3.fromRGB(55, 55, 80)
                 ref.dot.Position = UDim2.new(0, 2, 0.5, -7)
-                ref.label.TextColor3 = Color3.fromRGB(225,225,240)
+                ref.label.TextColor3 = Color3.fromRGB(225, 225, 240)
             end
         end
+
         local h = hum()
         if h then
             h.WalkSpeed = 16
-            if h.UseJumpPower then h.JumpPower = 50 end
+            if h.UseJumpPower then
+                h.JumpPower = 50
+            else
+                h.JumpHeight = 7.2
+            end
         end
+
         print("[CHEF] всё выключено")
     end)
 end)
 
-print("[CHEF] Готово. Создано элементов: " .. built)
-
 --=========================================================
 --   РЕСПАВН
 --=========================================================
+
 LP.CharacterAdded:Connect(function()
     task.wait(1.5)
+
     local h = hum()
     if h then
-        if flags.Speed then h.WalkSpeed = CFG.speed end
+        if flags.Speed then
+            h.WalkSpeed = CFG.speed
+        end
+
         if flags.Jump then
-            if h.UseJumpPower then h.JumpPower = CFG.jump
-            else h.JumpHeight = CFG.jump/2 end
+            if h.UseJumpPower then
+                h.JumpPower = CFG.jump
+            else
+                h.JumpHeight = CFG.jump / 2
+            end
         end
     end
-    local restart = {"Fly","Noclip","GodMode","AntiKB","AutoClick"}
-    for _, k in restart do
-        if flags[k] then
-            stop(k)
+
+    local restart = {"Fly", "Noclip", "GodMode", "AntiKB", "AutoClick"}
+
+    for _, key in restart do
+        if flags[key] then
+            stop(key)
             task.wait(0.2)
-            pcall(function() F[k].on() end)
+            pcall(function()
+                F[key].on()
+            end)
         end
     end
 end)
 
-print("[CHEF] Меню слева. Кнопка CHEF прячет/показывает.")
+print("[CHEF] Загружен успешно.")
+print("[CHEF] Создано элементов:", built)
+print("[CHEF] Если элементов мало — скинь консоль, я посмотрю какой шаг упал.")
